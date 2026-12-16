@@ -1,11 +1,8 @@
-# Round 9 notes (halden-order-1, mold v3)
-- Migrated logic.mjs to v3: rule ids renumbered (R13 test payments, R14 retries, R15 record/reply, R16 approval dedupe; fee/shipping = R5, approval = R10, handoff = R11).
-- Parameter names now v3 (refund_window_end_day, late_return_end_day, defect_coverage_years, missing_parts_deduction, return_history_*).
-- Removed v2-only logic: holiday window, late-credit bonus.
-- R7 deduction applied to the allocation, then capped at remaining, then fee once, floored at 0 (D9).
-- Added R13 check: order with a non-test payment mode is handed off.
-- Help desk replies use attempts = helpdesk_max_attempts (R14).
-- Tests updated for limit 25000; added day 30/31 test.
-- Open: approval uses the largest of gross/after/net (conservative); confirm vs. net payout.
-- Open: shipping reimbursement always handed off; revalidation after approval reruns the whole flow.
+# Round 10 notes (halden-order-1, mold v3)
+- R3: a customer who already declines the same-item replacement in the first message now goes straight to the refund fallback (no second offer). Merchant-fault shipping: no label fee, no hand-off when SHIP paid is 0. Replays are deduplicated by done-state and effect keys.
+- R3/R4: a final-sale item whose defect first arose after coverage is declined citing R3 and R4 (non-final-sale: R3, R2).
+- Text cues: "I dropped the stool off" is no longer read as misuse; "decline the same-item replacement" is now matched.
+- Tests added for both cases (19 pass).
+- Open: approval uses the net payout; confirm vs. gross.
+- Open: shipping reimbursement above 0 is always handed off; approval revalidation reruns the whole flow.
 - Open: no 60/61 and 90/91 boundary tests; refund.settled only acknowledged.
