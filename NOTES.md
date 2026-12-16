@@ -1,0 +1,8 @@
+- Wrote app/logic.mjs: ticket.created, approval.decided, schedule.* (no jobs), refund.settled (noted); unknown kinds rejected.
+- One item line per return; kit parts allocated by list price (field names kit_parts/kit_price guessed, unverified).
+- Approval gate uses max(gross, after-deduction, net) > limit (R10/R15, D12); approval verified via teamchat_get_approval; plan stored in ctx.state.
+- Keys are per order+line (not amount), so retries/new tickets never pay twice.
+- Item not yet sent back: free label created, ticket waits (R13). "Sent back" is the customer's claim; no verified readiness source exists.
+- Handoff on: injury, legal, dispute, >3 returns, chargeback w/o dispute, defect+gift/incomplete, shipping reimbursement (SHIP paid), fee shortfall, out-of-stock replacement.
+- Open: real ticket/order field names unverified; defect out-of-stock fallback goes to staff rather than auto-refund; refunds left 'open' until settlement.
+- Tests: tests/logic.test.mjs (4 basics); approval.decided path untested.

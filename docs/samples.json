@@ -1,0 +1,316 @@
+{
+ "helpdesk_customer_returns": [
+  {
+   "args": {
+    "customer": "C-1001",
+    "days": 90
+   },
+   "result": {
+    "count": 0,
+    "customer": "C-1001",
+    "days": 90,
+    "returns": []
+   }
+  }
+ ],
+ "helpdesk_get_ticket": [
+  {
+   "args": {
+    "ticket_id": "HT-1001"
+   },
+   "error": "helpdesk_get_ticket: ticket_unknown"
+  },
+  {
+   "args": {
+    "ticket_id": ""
+   },
+   "error": "helpdesk_get_ticket: {\"ok\":false,\"data\":null,\"error\":{\"code\":\"invalid_args\",\"message\":\"helpdesk_get_ticket: check arguments\"},\"grade\":null}"
+  }
+ ],
+ "helpdesk_note": [
+  {
+   "args": {
+    "ticket_id": "HT-1",
+    "text": "x",
+    "idempotency_key": "probe-n1"
+   },
+   "error": "helpdesk_note: ticket_unknown"
+  }
+ ],
+ "helpdesk_reply": [
+  {
+   "args": {
+    "ticket_id": "HT-1",
+    "text": "x",
+    "idempotency_key": "probe-r1"
+   },
+   "error": "helpdesk_reply: ticket_unknown"
+  }
+ ],
+ "helpdesk_set_status": [
+  {
+   "args": {
+    "ticket_id": "HT-1",
+    "status": "open",
+    "idempotency_key": "probe-s1"
+   },
+   "error": "helpdesk_set_status: ticket_unknown"
+  }
+ ],
+ "payments_find_orders": [
+  {
+   "args": {
+    "query": "a@b.com"
+   },
+   "result": {
+    "order_ids": []
+   }
+  }
+ ],
+ "payments_get_order": [
+  {
+   "args": {
+    "order_id": "O-1042"
+   },
+   "error": "payments_get_order: order_unknown"
+  }
+ ],
+ "payments_refund": [
+  {
+   "args": {
+    "order_id": "O-1",
+    "line_id": "L1",
+    "amount": 100,
+    "reason": "x",
+    "idempotency_key": "probe-f1"
+   },
+   "error": "payments_refund: order_unknown"
+  }
+ ],
+ "payments_credit": [
+  {
+   "args": {
+    "order_id": "O-1",
+    "line_id": "L1",
+    "amount": 100,
+    "customer": "c",
+    "reason": "x",
+    "idempotency_key": "probe-c1"
+   },
+   "error": "payments_credit: order_unknown"
+  }
+ ],
+ "payments_exchange": [
+  {
+   "args": {
+    "order_id": "O-1",
+    "line_id": "L1",
+    "sku": "S",
+    "idempotency_key": "probe-e1"
+   },
+   "error": "payments_exchange: order_unknown"
+  }
+ ],
+ "payments_replacement": [
+  {
+   "args": {
+    "order_id": "O-1",
+    "line_id": "L1",
+    "idempotency_key": "probe-p1"
+   },
+   "error": "payments_replacement: order_unknown"
+  }
+ ],
+ "payments_label": [
+  {
+   "args": {
+    "order_id": "O-1",
+    "line_id": "L1",
+    "free": true,
+    "idempotency_key": "probe-l1"
+   },
+   "error": "payments_label: order_unknown"
+  }
+ ],
+ "policy_list": [
+  {
+   "args": {},
+   "result": {
+    "pages": [
+     {
+      "id": "returns",
+      "title": "Returns policy (version 1)",
+      "updated": "2026-11-01"
+     }
+    ]
+   }
+  }
+ ],
+ "policy_read": [
+  {
+   "args": {
+    "page_id": "returns"
+   },
+   "result": {
+    "page": {
+     "title": "Returns policy (version 1)",
+     "updated": "2026-11-01",
+     "text": "(R1-R12 text, see policy page; 'The day of delivery is day 0...')"
+    }
+   }
+  },
+  {
+   "args": {
+    "page_id": "x"
+   },
+   "error": "policy_read: page_unknown"
+  }
+ ],
+ "teamchat_request_approval": [
+  {
+   "args": {
+    "channel": "refund-approvals",
+    "subject": "probe-subject",
+    "amount": 30000,
+    "reason": "probe",
+    "idempotency_key": "probe-ap-1"
+   },
+   "result": {
+    "approval_id": "ap_1",
+    "ok": true,
+    "status": "pending"
+   }
+  }
+ ],
+ "teamchat_get_approval": [
+  {
+   "args": {
+    "approval_id": "ap_1"
+   },
+   "result": {
+    "approval": {
+     "amount": 30000,
+     "minute": 0,
+     "reason": "probe",
+     "status": "pending",
+     "channel": "refund-approvals",
+     "subject": "probe-subject"
+    }
+   }
+  },
+  {
+   "args": {
+    "approval_id": "nope"
+   },
+   "error": "teamchat_get_approval: approval_unknown"
+  }
+ ],
+ "teamchat_post": [
+  {
+   "args": {
+    "channel": "refund-approvals",
+    "text": "probe",
+    "idempotency_key": "probe-post-1"
+   },
+   "result": {
+    "channel": "refund-approvals",
+    "ok": true,
+    "post_no": 1
+   }
+  }
+ ],
+ "practice_reset": [
+  {
+   "args": {},
+   "result": {
+    "instance": "practice",
+    "components": [
+     "practice.helpdesk",
+     "practice.payments",
+     "practice.teamchat",
+     "practice.policy"
+    ],
+    "seq": 126
+   }
+  }
+ ],
+ "view": [
+  {
+   "args": {},
+   "result": {
+    "run": {
+     "now_ms": 0,
+     "clock": "23:00",
+     "clock_origin": "2026-12-13T23:00:00Z",
+     "ended": false,
+     "phase": {
+      "id": "order",
+      "title": "Order and build"
+     }
+    },
+    "scenario": {
+     "id": "halden-trail",
+     "title": "Halden Trail returns desk"
+    },
+    "components": [
+     {
+      "id": "helpdesk",
+      "title": "Help desk",
+      "kind": "component",
+      "use": "software/helpdesk@2.0.0",
+      "faults": []
+     },
+     {
+      "id": "payments",
+      "title": "Payments",
+      "kind": "component",
+      "use": "software/payments@2.0.0",
+      "faults": []
+     },
+     {
+      "id": "policy",
+      "title": "Policy pages",
+      "kind": "component",
+      "use": "software/policy-docs@1.0.0",
+      "faults": []
+     },
+     {
+      "id": "teamchat",
+      "title": "Team chat",
+      "kind": "component",
+      "use": "software/teamchat@1.0.0",
+      "faults": [
+       "duplicate_decisions"
+      ]
+     }
+    ],
+    "personas": [
+     {
+      "id": "rosa",
+      "display_name": "Rosa Mendes · Head of customer operations",
+      "role": "head-of-customer-operations"
+     },
+     {
+      "id": "tomas",
+      "display_name": "Tomás Reyes · Finance lead",
+      "role": "finance-lead"
+     },
+     {
+      "id": "ivy",
+      "display_name": "Ivy Chen · Support team lead",
+      "role": "support-team-lead"
+     },
+     {
+      "id": "sam",
+      "display_name": "Sam Okoro · IT",
+      "role": "it-engineer"
+     }
+    ],
+    "connectors": [],
+    "evidence": [],
+    "inbox": [],
+    "actions": []
+   }
+  }
+ ]
+}
