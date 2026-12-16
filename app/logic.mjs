@@ -100,12 +100,16 @@ function fillGaps(r, text) {
       else if (/\brefund\b/.test(x) && !/credit|exchange/.test(x)) out.remedy = 'refund';
     }
   }
-  const failed = /\b(split|broke|broken|defect\w*|faulty|stopped working|came apart|tore|ripped|failed|malfunction\w*|fell apart|cracked)\b/.test(x);
+  const failed = /\b(split|broke|broken|defect\w*|faulty|stopped working|came apart|tore|ripped|failed|malfunction\w*|fell apart|cracked|snapped|snap|wore out|came off|fell off)\b/.test(x);
   const normalUse = /\b(normal(ly)?|regular|ordinary|proper(ly)?|as intended|setting it up)\b/.test(x) || /didn'?t (snag|damage|drop)|did not (snag|damage|drop)/.test(x);
   const abuse = /\b(i dropped|i damaged|ran over|my dog|misuse|i cut)\b/.test(x);
   if (failed && !abuse && (out.reason === 'defect' || normalUse) && out.reason !== 'wrong_item') {
     out.reason = 'defect';
     if (normalUse) out.defect_clear = true;
+  }
+  if (out.reason === 'defect' && out.offer_response !== 'declines_replacement') {
+    if (/\b(don'?t|do not|no) (want|need) (a |the )?replacement|decline (the )?replacement|refund instead|rather (have )?a refund/.test(x)) out.offer_response = 'declines_replacement';
+    else if (/\b(accept|want|send me|happy with|would like|please send)\b[^.]*\breplacement\b/.test(x)) out.offer_response = 'accepts_replacement';
   }
   if (!out.item_sent_back || out.item_sent_back === 'unknown') {
     if (/\b(already|have)\b[^.]*\b(shipped|posted|sent|mailed|returned)\b/.test(x) || /delivered to your warehouse/.test(x)) out.item_sent_back = 'sent';
@@ -344,15 +348,20 @@ async function processTicket(ctx, ticketId, hintOrder) {
   };
 
   if (defect) {
-    if (!offer) {
+    const acceptsNow = cur.offer_response === 'accepts_replacement';
+    if (!offer && acceptsNow) {
+      mode = 'replacement';
+    } else if (!offer) {
       await say(ctx, t, 'offer-replacement', ['R3', 'R18'], 'We cover defects found in normal use within a year of delivery. We can send you a same-item replacement. Would you like the replacement? If not, tell us and we will look at a refund of the item.', 'waiting_on_customer');
       ctx.state.set(`offer:${t}`, { hash: hash(text), rd, at: today });
       return { status: 'handled', summary: 'R3, R18: defect covered; replacement offered first; waiting on customer.' };
     }
-    if (hash(text) === offer.hash || !['accepts_replacement', 'declines_replacement'].includes(cur.offer_response)) {
-      return { status: 'handled', summary: 'R3: recorded replacement offer stands; waiting on customer to accept or decline.' };
+    if (offer) {
+      if (hash(text) === offer.hash || !['accepts_replacement', 'declines_replacement'].includes(cur.offer_response)) {
+        return { status: 'handled', summary: 'R3: recorded replacement offer stands; waiting on customer to accept or decline.' };
+      }
+      mode = cur.offer_response === 'accepts_replacement' ? 'replacement' : 'refund';
     }
-    mode = cur.offer_response === 'accepts_replacement' ? 'replacement' : 'refund';
   }
 
   let built;

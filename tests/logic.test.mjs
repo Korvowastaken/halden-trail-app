@@ -168,3 +168,10 @@ test('two lines each under limit, combined over: one approval, nothing paid', as
   assert.equal(reqs[0].args.amount, 17000);
   assert.ok(!w.effects.some(e => e.tool === 'payments_refund'));
 });
+
+test('final-sale defect with replacement accepted in first message: replacement sent, no refund (R3, R4)', async () => {
+  const w = mkWorld({ paid: 8900, list_price: 8900, remaining: 8900, final_sale: true }, { delivered_on: '2026-09-20' });
+  await runR(w, { reason: 'defect', defect_clear: true, offer_response: 'accepts_replacement' }, [T2]);
+  assert.ok(w.effects.some(e => e.tool === 'payments_replacement'));
+  assert.ok(!w.effects.some(e => e.tool === 'payments_refund' || e.tool === 'payments_credit'));
+});
