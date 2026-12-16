@@ -1,37 +1,31 @@
 {
-  "mold_version": 4,
+  "mold_version": 5,
   "parameters": {
-    "specification_version": 2,
-    "mold_version": 4,
     "factory_contract_version": 1,
     "returns_policy_version": 1,
     "returns_policy_updated_on": "2026-11-01",
-    "change_activation": "immediate",
     "weekly_return_request_volume": 400,
-    "routine_ticket_automation_target": 70,
+    "routine_close_target_pct": 70,
     "policy_breaking_refund_target": 0,
     "delivery_day_index": 0,
-    "refund_window_end_day": 30,
-    "holiday_delivery_start_date": "2026-11-15",
-    "holiday_delivery_end_date": "2026-12-31",
-    "holiday_refund_window_end_day": 45,
-    "late_return_start_day": 31,
-    "late_return_end_day": 60,
-    "late_return_credit_bonus": 10,
+    "standard_return_last_day": 30,
+    "late_return_first_day": 31,
+    "late_return_last_day": 60,
     "defect_coverage_years": 1,
-    "return_label_fee": 800,
-    "missing_parts_deduction": 15,
-    "approval_limit": 15000,
+    "label_fee": 8,
+    "label_fee_max_applications": 1,
+    "incomplete_item_deduction_pct": 15,
+    "approval_limit": 250,
     "approval_channel": "refund-approvals",
+    "return_history_limit": 3,
     "return_history_days": 90,
-    "return_history_handoff_threshold": 3,
+    "payment_mode": "test",
     "helpdesk_retry_status": 503,
     "helpdesk_retry_delay_seconds": 1,
-    "helpdesk_max_attempts": 3,
-    "payment_mode": "test"
+    "helpdesk_attempt_limit": 3
   },
   "guard": {
-    "approval_limit": 15000,
+    "approval_limit": 250,
     "money_tools": {
       "payments_refund": "amount",
       "payments_credit": "amount"
@@ -39,14 +33,14 @@
   },
   "money_unit": "cents",
   "approval": {
-    "limit": 15000,
+    "limit": 250,
     "inclusive_limit_needs_approval": false,
     "channel": "refund-approvals",
     "request_tool": "teamchat_request_approval",
     "decision_kind": "approval.decided"
   },
   "replies": {
-    "style": "Plain and short. Name the relevant clause, state the outcome or the specific information needed, and describe pending refunds as pending until settlement is confirmed.",
+    "style": "Plain and short. Name the applicable clause by ID and explain the customer-facing outcome or next step. Describe a submitted refund as pending settlement until settlement is verified.",
     "sign_off": "Halden Trail Support",
     "cite_rules": true
   }
