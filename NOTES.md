@@ -1,9 +1,10 @@
-# Round 5 notes (change order halden-change-1, spec v2)
-- Fix: R15 cases answered "handled" with a customer question instead of requesting approval. Likely the reader left condition/remedy/sent-back empty.
-- Added fillGaps() in app/logic.mjs: keyword fallback for condition, remedy and item_sent_back when the reader omits them. Reader values still win.
-- New test: reader returns null, over-limit refund still requests approval once, no refund moves. 13 tests pass.
-- Run tests with `node --test tests/logic.test.mjs` (`tests/` as a directory fails).
-- Unverified: I could not see the checks, so the cause is inferred from the code. Not run against the real reader.
-- Open: no day 45/46 holiday boundary test yet.
-- Open: shipping reimbursement is always handed off.
-- Open: approval compares pre-deduction amount, so $150.00 passes and $150.01 asks.
+# Round 6 notes (halden-change-1, spec v2)
+- Fix R15: a return naming several order lines used to pay only the first line. Added processMulti() in app/logic.mjs.
+- Multi-line: per-line caps, one label fee (on first line), one approval for the largest of per-line/combined, gross/net.
+- Approval reason lists per-line payouts, fee and net. All funds held while pending; rejected -> handoff.
+- Lines are detected from the text (sku, name, or a name word of 4+ letters); text naming 2+ lines wins over the reader's hint.
+- Multi-line limits: defects, kit parts, missing parts hand off to staff. Remedy: refund or credit only (late: credit with bonus).
+- New test: two lines under limit, combined over: one approval of 17000, no refund. 14 tests pass.
+- Run tests with `node --test tests/logic.test.mjs`.
+- Open: no day 45/46 boundary test; shipping reimbursement always handed off.
+- Open: revalidation after approval reruns the whole flow; a changed plan gets a new approval (plan key includes amounts).

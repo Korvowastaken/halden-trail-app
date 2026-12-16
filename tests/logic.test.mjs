@@ -152,3 +152,19 @@ test('reader returns nothing: text cues still lead to approval above limit', asy
   assert.equal(w.effects.filter(e => e.tool === 'teamchat_request_approval').length, 1);
   assert.ok(!w.effects.some(e => e.tool === 'payments_refund'));
 });
+
+test('two lines each under limit, combined over: one approval, nothing paid', async () => {
+  const w = fakeWorld({
+    helpdesk_get_ticket: () => ({ ticket_id: 'T1', ticket: { customer: 'c1' }, text: 'Return both the sleeping bag and the stove, both unused, already posted. Refund please.', merged_into: null }),
+    helpdesk_customer_returns: () => ({ count: 0, returns: [] }),
+    payments_get_order: () => ({ order: { order_id: 'O-1', customer: 'c1', delivered_on: '2026-12-10', lines: [
+      { line_id: 'L1', sku: 'BAG-2', name: 'Sleeping bag', paid: 9000, list_price: 9000, refunded: 0, remaining: 9000 },
+      { line_id: 'L2', sku: 'STV-1', name: 'Camp stove', paid: 8000, list_price: 8000, refunded: 0, remaining: 8000 }] } }),
+  });
+  const { outputs } = await run(w, [t, { ...t, request_id: 'again' }]);
+  assert.equal(outputs[0].status, 'deferred');
+  const reqs = w.effects.filter(e => e.tool === 'teamchat_request_approval');
+  assert.equal(reqs.length, 1);
+  assert.equal(reqs[0].args.amount, 17000);
+  assert.ok(!w.effects.some(e => e.tool === 'payments_refund'));
+});

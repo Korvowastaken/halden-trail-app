@@ -262,8 +262,10 @@ async function processTicket(ctx, ticketId, hintOrder) {
   if (reasons.length) return fin({ ...(await handoff(ctx, t, ['R11', 'R19'], `Staff ownership needed: ${reasons.join('; ')}.`, { stage: 'r11', facts: `Order ${orderId}.` })), final: true });
 
   // line
-  const line = pickLine(ctx, order, rd.item_hint, text);
-  if (!line) {
+  let line = pickLine(ctx, order, rd.item_hint, text);
+  const multi = mentionedLines(order, text);
+  if (multi.length >= 2) line = multi[0];
+  else if (!line) {
     await say(ctx, t, 'ask-line', ['R13', 'R9'], 'Which item from the order would you like to return? Please tell us its name or SKU.', 'waiting_on_customer');
     return { status: 'handled', summary: 'R9, R13: asked which item line to return.' };
   }
@@ -281,7 +283,7 @@ async function processTicket(ctx, ticketId, hintOrder) {
   const incident = /^\d{4}-\d\d-\d\d$/.test(rd.incident_date || '') && rd.incident_date <= today ? rd.incident_date : today;
   const inDefectWindow = today <= coverIso && incident <= coverIso;
 
-  const finalSale = !!pick(line, 'final_sale');
+  const finalSale = multi.length >= 2 ? multi.some(l => pick(l, 'final_sale')) : !!pick(line, 'final_sale');
   const defect = !!offer || rd.reason === 'defect';
   const merchantFault = rd.reason === 'wrong_item' || rd.reason === 'damaged' || defect;
   const gift = !!pick(order, 'gift') && (rd.gift_recipient || (customer && order.customer && String(customer) !== String(order.customer)));
@@ -309,6 +311,13 @@ async function processTicket(ctx, ticketId, hintOrder) {
       await say(ctx, t, 'ask-condition', ['R13'], 'Is the item unused and in its original condition? Please let us know.', 'waiting_on_customer');
       return { status: 'handled', summary: 'R13: asked about item condition.' };
     }
+  }
+
+  if (multi.length >= 2) {
+    if (defect || gift && false) return hand(['R3', 'R15', 'R19'], 'Several items with a defect claim need staff.', 'multidefect');
+    const mm = days <= lastFull ? (gift ? 'credit' : rd.remedy === 'credit' ? 'credit' : rd.remedy === 'refund' ? 'refund' : null) : (rd.remedy === 'credit' ? 'credit' : null);
+    if (!mm) { await say(ctx, t, 'ask-remedy', ['R1', 'R2', 'R13'], days <= lastFull ? 'You can have a full refund or store credit for these items. Which would you like?' : `Your return is past ${lastFull} days, so we can offer store credit (no cash refund). Would you like store credit?`, 'waiting_on_customer'); return { status: 'handled', summary: 'R1, R2, R13: asked for remedy choice for several items.' }; }
+    return processMulti(ctx, { t, order, orderId, multi, mode: mm, late: days > lastFull, missing, rd, text, hand, fin, holiday, customer, days, lastFull });
   }
 
   const shipLine = (order.lines || []).find(l => String(pick(l, 'line_id', 'id')).toUpperCase() === 'SHIP');
@@ -462,4 +471,75 @@ async function payFail(ctx, t, e) {
     return handoff(ctx, t, ['R16', 'R20', 'R19'], `Payment outcome uncertain or refused (${msg.slice(0, 100)}); no further payout.`, { stage: 'payfail' });
   }
   throw e;
+}
+
+function mentionedLines(order, text) {
+  const tx = String(text || '').toLowerCase();
+  return (order.lines || order.items || []).filter(l => String(pick(l, 'line_id', 'id')).toUpperCase() !== 'SHIP'
+    && ([l.sku, l.name].filter(Boolean).some(v => tx.includes(String(v).toLowerCase()))
+      || String(l.name || '').toLowerCase().split(/\W+/).some(w => w.length >= 4 && new RegExp(`\\b${w}s?\\b`).test(tx))));
+}
+
+// R10/R15: one return with several lines; one approval for the largest applicable amount.
+async function processMulti(ctx, c) {
+  const P = ctx.policy.parameters;
+  const { t, order, orderId, multi, mode, late, hand, fin, holiday, rd } = c;
+  const shipLine = (order.lines || []).find(l => String(pick(l, 'line_id', 'id')).toUpperCase() === 'SHIP');
+  if (shipLine && cents(ctx, pick(shipLine, 'paid', 'paid_cents')) > 0 && rd.reason && ['wrong_item', 'damaged'].includes(rd.reason)) return hand(['R5', 'R14', 'R19'], 'Shipping reimbursement cannot be executed safely.', 'ship');
+  if (c.missing) return hand(['R7', 'R14', 'R19'], 'Incomplete items across several lines need staff.', 'multimissing');
+  const items = [];
+  for (const l of multi) {
+    if (Array.isArray(pick(l, 'kit_parts', 'parts')) && pick(l, 'kit_parts', 'parts').length) return hand(['R12', 'R13', 'R19'], 'Kit line among several items needs staff.', 'multikit');
+    const paid = cents(ctx, pick(l, 'paid', 'paid_cents'));
+    const refunded = cents(ctx, pick(l, 'refunded')), credited = cents(ctx, pick(l, 'credited', 'credit'));
+    const remaining = l.remaining != null ? cents(ctx, l.remaining) : paid - refunded - credited;
+    items.push({ lineId: pick(l, 'line_id', 'id'), gross: Math.max(0, Math.min(paid, remaining)) });
+  }
+  const gross = items.reduce((s, i) => s + i.gross, 0);
+  const fee = P.return_label_fee;
+  if (items.some(i => i.gross <= 0)) return hand(['R6', 'R14', 'R19'], 'A line has nothing left to pay.', 'multizero');
+  if (items[0].gross < fee) return hand(['R14', 'R5', 'R19'], 'Fee shortfall; no partial payout.', 'multifee');
+  items.forEach((i, n) => { i.net = i.gross - (n === 0 ? fee : 0); i.bonus = 0; });
+  if (mode === 'credit' && late) items.forEach(i => { i.bonus = Math.floor(i.net * P.late_credit_bonus / 100); i.net += i.bonus; });
+  const net = items.reduce((s, i) => s + i.net, 0);
+  const top = Math.max(gross, net, ...items.map(i => i.gross), ...items.map(i => i.net));
+  const cl = late ? 'R2' : 'R1';
+  const ruleIds = ['R6', cl, 'R5', 'R14', 'R13', 'R15', 'R18'];
+  const planKey = `${orderId}:multi:${mode}:${items.map(i => `${i.lineId}=${i.gross}/${i.net}`).join(',')}`;
+  let approvalId;
+  if (top > P.approval_limit) {
+    const stored = ctx.state.get(`apr:${planKey}`);
+    const rec = stored && ctx.approvals.get(stored);
+    const dec = rec && String(rec.decision || '').toLowerCase();
+    if (stored && isApproved(dec)) approvalId = stored;
+    else if (stored && dec) return hand(['R10', 'R15', 'R19'], 'Approval was rejected; nothing issued and no other remedy substituted.', 'rejected');
+    else if (stored) return { status: 'deferred', summary: 'R10, R15: approval pending; funds on hold.' };
+    else {
+      const per = items.map(i => `${i.lineId} ${ctx.money.fmt(i.net)}`).join(', ');
+      const r = await requestApproval(ctx, {
+        tool: 'teamchat_request_approval',
+        args: { channel: P.approval_channel, subject: orderId, amount: ctx.money.toWorld(top), reason: `${mode} ${orderId}: lines ${per}; combined before fee ${ctx.money.fmt(gross)}, fee ${ctx.money.fmt(fee)}, net ${ctx.money.fmt(net)}. Ticket ${t}. Rules ${ruleIds.join(', ')}` },
+        key: `approval:${planKey}`, subject: orderId, operation: `${mode}:${orderId}:multi`, amountCents: top,
+        meta: { ticket_id: t, order_id: orderId, mode, gross, net },
+      });
+      if (!r.approvalId) return hand(['R10', 'R16', 'R19'], 'Approval request returned no approval id.', 'noappr');
+      ctx.state.set(`apr:${planKey}`, r.approvalId);
+      await say(ctx, t, 'hold', ['R10', ...ruleIds], `Your ${mode === 'credit' ? 'store credit' : 'refund'} for ${items.length} items (${per}; ${ctx.money.fmt(gross)} before the ${ctx.money.fmt(fee)} label fee, ${ctx.money.fmt(net)} net) needs a team approval first. Nothing has been issued yet; we'll update you.`, 'open');
+      return { status: 'deferred', summary: `R10, R15: ${ctx.money.fmt(top)} exceeds the limit; approval ${r.approvalId} requested; all funds on hold.` };
+    }
+  }
+  if (rd.item_sent_back !== 'sent') {
+    await say(ctx, t, 'multi-wait', ruleIds, `These items look eligible (${ctx.money.fmt(net)} net after the label fee). Please tell us once they are sent back and we will pay out.`, 'waiting_on_customer');
+    return { status: 'handled', summary: `${ruleIds.join(', ')}: waiting for items to be sent back.` };
+  }
+  try {
+    for (const i of items) {
+      const tool = mode === 'credit' ? 'payments_credit' : 'payments_refund';
+      const args = { order_id: orderId, line_id: i.lineId, amount: ctx.money.toWorld(i.net), reason: `Return per policy ${ruleIds.join(',')} ticket ${t}`, ...(mode === 'credit' ? { customer: String(order.customer || c.customer) } : {}) };
+      await ctx.effect(tool, args, { key: `${mode}:${orderId}:${i.lineId}`, ...(approvalId ? { approvalId } : {}) });
+    }
+    const per = items.map(i => `${i.lineId} ${ctx.money.fmt(i.net)}`).join(', ');
+    await say(ctx, t, 'done-multi', ruleIds, `We've ${mode === 'credit' ? 'issued store credit' : 'submitted your refund'}: ${per} (${ctx.money.fmt(gross)} before the ${ctx.money.fmt(fee)} label fee, ${ctx.money.fmt(net)} net).${holiday ? ' The holiday window applied (R1).' : ''}`, mode === 'credit' ? 'solved' : 'open');
+    return fin({ status: 'handled', final: true, summary: `${ruleIds.join(', ')}: ${mode} ${per} issued.` });
+  } catch (e) { return payFail(ctx, t, e); }
 }
