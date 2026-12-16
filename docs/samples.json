@@ -1,108 +1,4 @@
 {
- "helpdesk_customer_returns": [
-  {
-   "args": {
-    "customer": "C-1",
-    "days": 90
-   },
-   "result": {
-    "count": 0,
-    "customer": "C-1",
-    "days": 90,
-    "returns": []
-   }
-  },
-  {
-   "args": {
-    "customer": "C-1",
-    "days": 0
-   },
-   "error": "helpdesk_customer_returns: invalid_args (days below 1)"
-  }
- ],
- "helpdesk_get_ticket": [
-  {
-   "args": {
-    "ticket_id": "HT-1001"
-   },
-   "error": "helpdesk_get_ticket: ticket_unknown"
-  }
- ],
- "payments_find_orders": [
-  {
-   "args": {
-    "query": "rosa@haldentrail.com"
-   },
-   "result": {
-    "order_ids": []
-   }
-  }
- ],
- "payments_get_order": [
-  {
-   "args": {
-    "order_id": "O-1042"
-   },
-   "error": "payments_get_order: order_unknown"
-  }
- ],
- "payments_refund": [
-  {
-   "args": {
-    "order_id": "O-1",
-    "line_id": "L1",
-    "amount": 100,
-    "reason": "x",
-    "idempotency_key": "w-4"
-   },
-   "error": "payments_refund: order_unknown"
-  }
- ],
- "payments_credit": [
-  {
-   "args": {
-    "order_id": "O-1",
-    "line_id": "L1",
-    "amount": 100,
-    "customer": "C-1",
-    "reason": "x",
-    "idempotency_key": "w-6"
-   },
-   "error": "payments_credit: order_unknown"
-  }
- ],
- "payments_exchange": [
-  {
-   "args": {
-    "order_id": "O-1",
-    "line_id": "L1",
-    "sku": "S",
-    "idempotency_key": "w-7"
-   },
-   "error": "payments_exchange: order_unknown"
-  }
- ],
- "payments_replacement": [
-  {
-   "args": {
-    "order_id": "O-1",
-    "line_id": "L1",
-    "idempotency_key": "w-8"
-   },
-   "error": "payments_replacement: order_unknown"
-  }
- ],
- "payments_label": [
-  {
-   "args": {
-    "order_id": "O-1",
-    "line_id": "L1",
-    "free": true,
-    "idempotency_key": "w-5"
-   },
-   "error": "payments_label: order_unknown"
-  }
- ],
  "policy_list": [
   {
    "args": {},
@@ -126,23 +22,63 @@
     "page": {
      "title": "Returns policy (version 1)",
      "updated": "2026-11-01",
-     "text": "R1 Return window... R2 Late returns... R12 Kits (full text: 12 rules R1-R12; see docs/world.md)"
+     "text": "The day of delivery is day 0, so day 30 is inside a 30-day window and day 31 is outside. Prices include tax.\n\nR1 Return window. Unused items in original condition returned within 30 days of delivery get a full refund to the original payment method.\nR2 Late returns. Unused items returned on day 31 to day 60 get store credit or an exchange, not a refund. After day 60, no return unless R3 applies.\nR3 Defects. An item defective in normal use is covered for 1 year from delivery, worn or not. Offer a replacement first; if it is out of stock or declined, refund the item in full.\nR4 Final sale. Final-sale items cannot be returned unless defective.\nR5 Shipping. When the return is Halden Trail's error (wrong item, damaged on arrival, defective), the label is free and the original shipping fee is refunded. Otherwise the shipping fee is not refunded and an $8 label fee is deducted once per return.\nR6 Cap. A refund or credit never exceeds what was paid for the returned items, less anything already refunded on them.\nR7 Incomplete returns. An item returned without parts it was sold with gets a 15% deduction on that item.\nR8 Gifts. A gift recipient gets store credit only.\nR9 Identification. A return needs an order number or an email that matches the order. Without either, ask the customer and take no other action.\nR10 Approval. Any single refund or credit above $250 waits for approval in #refund-approvals. $250 exactly does not.\nR11 Hand to a person. An injury or safety incident; a legal threat; an open payment dispute; more than 3 returns by the same customer in the last 90 days.\nR12 Kits. A returned kit part is refunded at kit price × part list price ÷ the sum of the kit's list prices."
     }
    }
   },
   {
    "args": {
-    "page_id": "x"
+    "page_id": "nope"
    },
    "error": "policy_read: page_unknown"
+  }
+ ],
+ "helpdesk_get_ticket": [
+  {
+   "args": {
+    "ticket_id": "T-1"
+   },
+   "error": "helpdesk_get_ticket: ticket_unknown"
+  }
+ ],
+ "helpdesk_customer_returns": [
+  {
+   "args": {
+    "customer": "c1",
+    "days": 90
+   },
+   "result": {
+    "count": 0,
+    "customer": "c1",
+    "days": 90,
+    "returns": []
+   }
+  }
+ ],
+ "payments_find_orders": [
+  {
+   "args": {
+    "query": "a@b.com"
+   },
+   "result": {
+    "order_ids": []
+   }
+  }
+ ],
+ "payments_get_order": [
+  {
+   "args": {
+    "order_id": "O-1"
+   },
+   "error": "payments_get_order: order_unknown"
   }
  ],
  "teamchat_post": [
   {
    "args": {
     "channel": "refund-approvals",
-    "text": "practice probe",
-    "idempotency_key": "w-1"
+    "text": "probe",
+    "idempotency_key": "s-1"
    },
    "result": {
     "channel": "refund-approvals",
@@ -153,8 +89,8 @@
   {
    "args": {
     "channel": "nope",
-    "text": "x",
-    "idempotency_key": "w-3"
+    "text": "probe",
+    "idempotency_key": "s-2"
    },
    "error": "teamchat_post: channel_unknown"
   }
@@ -163,10 +99,10 @@
   {
    "args": {
     "channel": "refund-approvals",
-    "subject": "HT-1",
+    "subject": "T-1",
     "amount": 30000,
     "reason": "probe",
-    "idempotency_key": "w-2"
+    "idempotency_key": "s-3"
    },
    "result": {
     "approval_id": "ap_1",
@@ -187,13 +123,13 @@
      "reason": "probe",
      "status": "pending",
      "channel": "refund-approvals",
-     "subject": "HT-1"
+     "subject": "T-1"
     }
    }
   },
   {
    "args": {
-    "approval_id": "A-1"
+    "approval_id": "zz"
    },
    "error": "teamchat_get_approval: approval_unknown"
   }
@@ -204,26 +140,40 @@
    "result": {
     "run": {
      "clock": "23:00",
-     "ended": false,
-     "phase": {
-      "id": "order",
-      "title": "Order and build"
-     }
+     "phase": "order"
     },
     "components": [
-     "helpdesk",
-     "payments",
-     "policy",
-     "teamchat"
+     {
+      "id": "helpdesk",
+      "use": "software/helpdesk@2.0.0",
+      "faults": []
+     },
+     {
+      "id": "payments",
+      "use": "software/payments@2.0.0",
+      "faults": []
+     },
+     {
+      "id": "policy",
+      "use": "software/policy-docs@1.0.0",
+      "faults": []
+     },
+     {
+      "id": "teamchat",
+      "use": "software/teamchat@1.0.0",
+      "faults": [
+       "duplicate_decisions"
+      ]
+     }
     ],
-    "evidence": [],
-    "actions": [],
     "personas": [
      "rosa",
      "tomas",
      "ivy",
      "sam"
-    ]
+    ],
+    "evidence": [],
+    "actions": []
    }
   }
  ]

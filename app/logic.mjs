@@ -29,6 +29,20 @@ const SCHEMA = {
   },
 };
 
+// Mold parameters by name; money values converted from dollars to cents.
+function pol(ctx) {
+  const p = ctx.policy.parameters;
+  return {
+    ...p,
+    refund_window_end_day: p.standard_return_last_day,
+    late_return_end_day: p.late_return_last_day,
+    missing_parts_deduction: p.incomplete_item_deduction_pct,
+    return_label_fee: ctx.money.toCents(p.label_fee),
+    approval_limit: ctx.money.toCents(p.approval_limit),
+    helpdesk_max_attempts: p.helpdesk_attempt_limit,
+    return_history_handoff_threshold: p.return_history_limit,
+  };
+}
 const pick = (o, ...names) => { for (const n of names) if (o && o[n] != null) return o[n]; return undefined; };
 const hash = s => { let h = 0; for (const c of String(s)) h = (h * 31 + c.charCodeAt(0)) | 0; return (h >>> 0).toString(36); };
 
@@ -134,7 +148,7 @@ function fillGaps(r, text) {
 async function say(ctx, t, stage, rules, body, status) {
   rules = [...new Set(rules)];
   const text = `${body}\n\nRules: ${rules.join(', ')}.\n${SIGN}`;
-  await ctx.effect('helpdesk_reply', { ticket_id: t, text }, { key: `reply:${t}:${stage}:${hash(text)}`, attempts: ctx.policy.parameters.helpdesk_max_attempts });
+  await ctx.effect('helpdesk_reply', { ticket_id: t, text }, { key: `reply:${t}:${stage}:${hash(text)}`, attempts: pol(ctx).helpdesk_max_attempts });
   if (status) await ctx.effect('helpdesk_set_status', { ticket_id: t, status }, { key: `status:${t}:${status}:${stage}` });
 }
 
@@ -220,7 +234,7 @@ function allocate(ctx, line, rd, text) {
 }
 
 function planFor(ctx, { line, a, missing, merchantFault }) {
-  const P = ctx.policy.parameters;
+  const P = pol(ctx);
   const refunded = cents(ctx, pick(line, 'refunded', 'refunded_cents'));
   const credited = cents(ctx, pick(line, 'credited', 'credit', 'credited_cents'));
   const remaining = line.remaining != null ? cents(ctx, line.remaining) : cents(ctx, pick(line, 'paid', 'paid_cents')) - refunded - credited;
@@ -236,7 +250,7 @@ function planFor(ctx, { line, a, missing, merchantFault }) {
 
 // ---------- the ticket flow ----------
 async function processTicket(ctx, ticketId, hintOrder) {
-  const P = ctx.policy.parameters;
+  const P = pol(ctx);
   const doneKey = `done:${ticketId}`;
   const prev = ctx.state.get(doneKey);
   if (prev) return { status: 'handled', summary: `${prev} (already completed; no repeat effects)` };
@@ -324,8 +338,8 @@ async function processTicket(ctx, ticketId, hintOrder) {
   const days = ctx.dates.daysBetween(delivered, ctx.now);
   const dIso = ctx.dates.isoDate(delivered);
   // R1/R2: the holiday window applies to holiday-range deliveries on or after the effective date
-  const holiday = dIso >= ctx.dates.isoDate(P.holiday_delivery_start_date) && dIso <= ctx.dates.isoDate(P.holiday_delivery_end_date);
-  const lastFull = holiday ? P.holiday_refund_window_end_day : P.refund_window_end_day;
+  const holiday = false; // mold v5 has no holiday cohort
+  const lastFull = P.refund_window_end_day;
   const cover = new Date(dIso + 'T00:00:00Z'); cover.setUTCFullYear(cover.getUTCFullYear() + P.defect_coverage_years);
   const coverIso = cover.toISOString().slice(0, 10);
   const statedIncident = /^\d{4}-\d\d-\d\d$/.test(rd.incident_date || '') && rd.incident_date <= today ? rd.incident_date : null;
@@ -447,12 +461,7 @@ async function processTicket(ctx, ticketId, hintOrder) {
   if (mode === 'exchange' && (pl.fee || missing)) return hand(['R5', 'R11'], 'Exchange with a fee/deduction: collection cannot be executed safely.', 'exfee');
 
   // R2/R10: late-return store credit gets the bonus after the label fee, rounded down
-  let bonus = 0;
-  if (mode === 'credit' && !defect && days > lastFull) {
-    const before = pl.net;
-    pl.net = Math.min(before + Math.floor(before * P.late_return_credit_bonus / 100), pl.gross); // R6 cap
-    bonus = Math.max(0, pl.net - before);
-  }
+  const bonus = 0; // mold v5 has no late-return bonus
   const ruleIds = ['R6', cl, 'R5', ...(gift ? ['R8'] : []), ...(missing ? ['R7'] : []), ...(a.kit ? ['R12'] : []), 'R9', 'R11', 'R13', ...(pl.net > P.approval_limit ? ['R10'] : []), 'R15'];
   const partKey = a.part ? `:${a.part}` : '';
 
@@ -546,7 +555,7 @@ function mentionedLines(order, text) {
 
 // R10/R10: one return with several lines; one approval for the largest applicable amount.
 async function processMulti(ctx, c) {
-  const P = ctx.policy.parameters;
+  const P = pol(ctx);
   const { t, order, orderId, multi, mode, late, hand, fin, holiday, rd } = c;
   const shipLine = (order.lines || []).find(l => String(pick(l, 'line_id', 'id')).toUpperCase() === 'SHIP');
   if (shipLine && cents(ctx, pick(shipLine, 'paid', 'paid_cents')) > 0 && rd.reason && ['wrong_item', 'damaged'].includes(rd.reason)) return hand(['R5', 'R5', 'R11'], 'Shipping reimbursement cannot be executed safely.', 'ship');
@@ -564,10 +573,6 @@ async function processMulti(ctx, c) {
   if (items.some(i => i.gross <= 0)) return hand(['R6', 'R5', 'R11'], 'A line has nothing left to pay.', 'multizero');
   if (items[0].gross < fee) return hand(['R5', 'R5', 'R11'], 'Fee shortfall; no partial payout.', 'multifee');
   items.forEach((i, n) => { i.net = i.gross - (n === 0 ? fee : 0); i.bonus = 0; });
-  if (mode === 'credit' && late) items.forEach(i => {
-    i.bonus = Math.max(0, Math.min(i.net + Math.floor(i.net * P.late_return_credit_bonus / 100), i.gross) - i.net);
-    i.net += i.bonus;
-  });
   const net = items.reduce((s, i) => s + i.net, 0);
   const top = net; // R10: combined net payout of the one return
   const cl = late ? 'R2' : 'R1';
