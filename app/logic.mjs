@@ -116,10 +116,12 @@ function fillGaps(r, text) {
   if (!out.condition || out.condition === 'unknown') {
     const usedCue = /\b(i|we) (have |'ve |had )?(used|worn|tried|washed|taken) (it|them|this)\b|\b(has|have) (been|got) (used|worn|muddy|dirty|stained)\b|\bwas (used|worn)\b|\bnot in (its )?original|\bused it\b|\bworn it\b|\b(damaged|dirty|muddy|stained)\b/;
     const unusedCue = /\b(not|never|n't) (been |yet )?(used|worn|opened|unboxed|unwrapped|taken out|tried on|unpacked|touched)\b|\b(haven'?t|hasn'?t|didn'?t|did not|have not|has not) (even |been )?(used|worn|wear|use|opened|open|unboxed|tried)\b|\b(unused|unworn|unopened|unboxed|unwrapped|sealed|brand new|original condition|as new|mint)\b|\btags? (are |is |were )?(still )?(on|attached|intact)\b|\b(still|is|are) (boxed|bagged|wrapped|packed|sealed|in (the |its |their |a )?(original |retail )?(box|bag|packaging|packing|wrapper|wrapping|package|sleeve))\b|\bin (the|its) (original )?(box|bag|packaging)\b/;
-    if (unusedCue.test(x) && !usedCue.test(x)) out.condition = 'unused';
+    // "haven't used it" / "never worn" state the opposite of a used cue: drop negated phrases first
+    const stripped = x.replace(/\b(not|never|n't|haven'?t|hasn'?t|didn'?t|did not|have not|has not|hardly|barely)\s+(even\s+|been\s+|yet\s+|ever\s+)*(used|worn|wear|use|washed|tried|taken|opened|touched)(\s+(it|them|this|once))?/g, ' ');
+    if (unusedCue.test(x) && !usedCue.test(stripped)) out.condition = 'unused';
   }
   if (!out.reason || out.reason === 'unknown' || out.reason === 'other') {
-    const wrong = /\binstead of\b|\b(sent|shipped|gave|delivered) (me )?(the |a )?wrong\b|\bwrong (item|product|one|colou?r) (was |got )?(sent|shipped|delivered|arrived|came)|\b(got|received|came with|arrived with) (the |a )?wrong (item|product|one)\b|\b(ordered|bought)\b[^.?!]*\b(but|and|however)\b[^.?!]*\b(got|received|sent|showed up|arrived|came|delivered|shipped)\b|\bnot what i (ordered|bought)\b|\bwasn'?t what i ordered\b/;
+    const wrong = /\binstead of\b|\bwrong (size|colou?r|model|version|style|length)\b|\b(ordered|bought)\b[^.?!]*\bbut\b[^.?!]*\b(in the (box|bag|package|parcel)|that came|one i (got|have)|arrived)\b|\b(sent|shipped|gave|delivered) (me )?(the |a )?wrong\b|\bwrong (item|product|one|colou?r) (was |got )?(sent|shipped|delivered|arrived|came)|\b(got|received|came with|arrived with) (the |a )?wrong (item|product|one)\b|\b(ordered|bought)\b[^.?!]*\b(but|and|however)\b[^.?!]*\b(got|received|sent|showed up|arrived|came|delivered|shipped)\b|\bnot what i (ordered|bought)\b|\bwasn'?t what i ordered\b/;
     if (wrong.test(x) && !/\bi (ordered|bought) the wrong\b/.test(x)) out.reason = 'wrong_item';
   }
   if (!out.remedy || out.remedy === 'none') {
@@ -129,15 +131,18 @@ function fillGaps(r, text) {
       else if (/\brefund\b/.test(x) && !/credit|exchange/.test(x)) out.remedy = 'refund';
     }
   }
-  const failed = /\b(split|broke|broken|defect\w*|faulty|stopped working|came apart|tore|ripped|failed|malfunction\w*|fell apart|cracked|snapped|snap|wore out|came off|fell off)\b/.test(x);
-  const normalUse = /\b(normal(ly)?|regular|ordinary|proper(ly)?|as intended|setting it up)\b/.test(x) || /didn'?t (snag|damage|drop)|did not (snag|damage|drop)/.test(x);
+  const failed = /\b(split|broke|broken|defect\w*|faulty|stopped working|came apart|tore|ripped|failed|malfunction\w*|fell apart|cracked|snapped|snap|wore out|came off|fell off|leak\w*|sewn|pulled apart|came undone|jammed|stuck|seam)\b/.test(x);
+  const normalUse = /\b(normal(ly)?|regular|ordinary|proper(ly)?|as intended|setting it up|first time|tried to|trying to|blew|inflat\w*)\b/.test(x) || /didn'?t (snag|damage|drop)|did not (snag|damage|drop)/.test(x);
   const abuse = /\b(i dropped (?![^.]*\boff\b)|i damaged|ran over|my dog|misuse|i cut)/.test(x);
   if (failed && !abuse && (out.reason === 'defect' || normalUse || !out.reason || out.reason === 'unknown' || out.reason === 'other') && out.reason !== 'wrong_item') {
     out.reason = 'defect';
     out.defect_clear = true; // a failure in ordinary use, no sign of abuse
   }
+  if (out.missing_parts == null || out.missing_parts === false) {
+    if (/\b(lost|misplaced|threw (it )?(out|away)|can'?t find|cannot find|couldn'?t find|missing)\b[^.?!]{0,50}\b(it|they|that|which)? ?(came|comes|was sold|were sold|was included|came included)\b|\b(won'?t|will not|isn'?t|is not|not) (be )?in the (box|package|parcel|return)\b|\bwithout (the|its) [\w-]+ (it|that) came with/.test(x)) out.missing_parts = true;
+  }
   if (out.reason === 'defect' && out.offer_response !== 'declines_replacement') {
-    if (/\b(don'?t|do not|no|not) (want|need|send|looking for|interested in)\b[^.?!]{0,30}\b(replacement|replace|another|a new one|a second|one more|any more|again)\b|\bno (replacement|more|another)\b|decline\w* (the |your |that )?([\w-]+ ){0,3}replacement|refund instead|rather (have )?(a |my )?(refund|money back)|\bjust (a |my )?refund\b/.test(x)) out.offer_response = 'declines_replacement';
+    if (/\b(don'?t|do not|no|not) (want|need|send|looking for|interested in)\b[^.?!]{0,30}\b(replacements?|replace|another|a new one|a second|one more|any more|again)\b|\bno (replacements?|more|another)\b|decline\w* (the |your |that )?([\w-]+ ){0,3}replacements?|refund instead|rather (have )?(a |my )?(refund|money back)|\bjust (a |my )?refund\b/.test(x)) out.offer_response = 'declines_replacement';
     else if (/\b(accept|want|send me|happy with|would like|please send)\b[^.]*\breplacement\b/.test(x)) out.offer_response = 'accepts_replacement';
   }
   if (!/^\d{4}-\d\d-\d\d$/.test(out.incident_date || '') && failed) {
@@ -231,16 +236,24 @@ function allocate(ctx, line, rd, text) {
   const sum = lists.reduce((a, b) => a + b, 0);
   const has = (hay, p) => [p.sku, p.name].some(v => v && hay.includes(String(v).toLowerCase()));
   const hint = String(rd.returned_part || '').toLowerCase();
+  // the part whose name words the text mentions most; a tie is not a match
+  const words = p => [p.sku, p.name].filter(Boolean).join(' ').toLowerCase().split(/[^a-z0-9]+/).filter(w => w.length >= 3);
+  const best = hay => {
+    const sc = parts.map(p => words(p).filter(w => new RegExp(`\\b${w}s?\\b`).test(hay)).length);
+    const top = Math.max(...sc);
+    const at = sc.map((v, i) => (v === top ? i : -1)).filter(i => i >= 0);
+    return top > 0 && at.length === 1 ? at[0] : -1;
+  };
   let idx = -1;
   if (hint) {
     const m = parts.map((p, i) => i).filter(i => has(hint, parts[i]) || [parts[i].sku, parts[i].name].some(v => v && String(v).toLowerCase().includes(hint)));
-    if (m.length === 1) idx = m[0];
+    if (m.length === 1) idx = m[0]; else idx = best(hint);
   }
   if (idx < 0 && !rd.whole_kit) {
     // parts the customer says they keep are not the returned part
     const kept = String(text || '').toLowerCase().replace(/\b(keep|keeping|kept|not returning|not sending back|not return)\s+(the |my |our )?[\w-]+/g, ' ');
     const m = parts.map((p, i) => i).filter(i => has(kept, parts[i]));
-    if (m.length === 1) idx = m[0];
+    if (m.length === 1) idx = m[0]; else idx = best(kept);
   }
   if (idx < 0) return rd.whole_kit ? { paid, kit: false } : { ask: true };
   if (sum <= 0 || lists[idx] <= 0) return { ask: true };
@@ -395,7 +408,7 @@ async function processTicket(ctx, ticketId, hintOrder) {
       return { status: 'handled', summary: 'R3, R16: coverage may have ended; asked when the defect first appeared.' };
     }
     if (!offer && !rd.defect_clear) return hand(['R3', 'R16', 'R11'], 'Defect evidence is inconclusive.', 'defectevidence');
-    if (gift || missing) return hand(['R3', missing ? 'R7' : 'R8', 'R5', 'R11'], 'Defect remedy interacts with gift/incomplete-item clauses.', 'defectmix');
+    if (gift) return hand(['R3', 'R8', 'R5', 'R11'], 'Defect remedy interacts with the gift clause.', 'defectmix');
   } else {
     if (finalSale) return decline(['R4'], 'this is a final-sale item.');
     if (days < 0) return hand(['R1', 'R16', 'R11'], 'Delivery date is after today.', 'future');
@@ -417,10 +430,31 @@ async function processTicket(ctx, ticketId, hintOrder) {
   }
 
   if (multi.length >= 2) {
-    if (defect || gift && false) return hand(['R3', 'R10', 'R11'], 'Several items with a defect claim need staff.', 'multidefect');
+    if (defect) {
+      // R3: replacement first; an explicit decline (or a recorded offer that was declined) goes to the refund fallback
+      const resp = cur.offer_response;
+      if (!offer && resp !== 'accepts_replacement' && resp !== 'declines_replacement') {
+        await say(ctx, t, 'offer-replacement', ['R3', 'R16'], 'We cover defects found in normal use within a year of delivery. We can send you same-item replacements. Would you like the replacements? If not, tell us and we will look at a refund of the items.', 'waiting_on_customer');
+        ctx.state.set(`offer:${t}`, { hash: hash(text), rd, at: today });
+        return { status: 'handled', summary: 'R3, R16: defects covered; replacements offered first; waiting on customer.' };
+      }
+      if (offer && hash(text) === offer.hash && !['accepts_replacement', 'declines_replacement'].includes(resp)) return { status: 'handled', summary: 'R3: recorded replacement offer stands; waiting on customer.' };
+      if (resp === 'accepts_replacement') {
+        try {
+          for (const l of multi) {
+            const lid = pick(l, 'line_id', 'id');
+            await ctx.effect('payments_replacement', { order_id: orderId, line_id: lid }, { key: `replacement:${orderId}:${lid}` });
+            await ctx.effect('payments_label', { order_id: orderId, line_id: lid, free: true }, { key: `label:${orderId}:${lid}` });
+          }
+        } catch (e) { return payFail(ctx, t, e); }
+        await say(ctx, t, 'done-replacement', ['R3', 'R5', 'R16'], 'We are sending same-item replacements. Please send the defective items back with the free return labels we created.', 'solved');
+        return fin({ status: 'handled', final: true, summary: 'R3, R5, R16: replacements sent, free labels created.' });
+      }
+      return processMulti(ctx, { t, order, orderId, multi, mode: 'refund', late: false, missing, rd, text, hand, fin, holiday, customer, days, lastFull, defect: true, merchantFault: true });
+    }
     const mm = days <= lastFull ? (gift ? 'credit' : rd.remedy === 'credit' ? 'credit' : 'refund') : (rd.remedy === 'credit' ? 'credit' : null);
     if (!mm) { await say(ctx, t, 'ask-remedy', ['R1', 'R2', 'R16'], days <= lastFull ? 'You can have a full refund or store credit for these items. Which would you like?' : `Your return is past ${lastFull} days, so we can offer store credit (no cash refund). Would you like store credit?`, 'waiting_on_customer'); return { status: 'handled', summary: 'R1, R2, R16: asked for remedy choice for several items.' }; }
-    return processMulti(ctx, { t, order, orderId, multi, mode: mm, late: days > lastFull, missing, rd, text, hand, fin, holiday, customer, days, lastFull });
+    return processMulti(ctx, { t, order, orderId, multi, mode: mm, late: days > lastFull, missing, rd, text, hand, fin, holiday, customer, days, lastFull, merchantFault });
   }
 
   const shipLine = (order.lines || []).find(l => String(pick(l, 'line_id', 'id')).toUpperCase() === 'SHIP');
@@ -589,17 +623,26 @@ async function payFail(ctx, t, e) {
 
 function mentionedLines(order, text) {
   const tx = String(text || '').toLowerCase();
-  return (order.lines || order.items || []).filter(l => String(pick(l, 'line_id', 'id')).toUpperCase() !== 'SHIP'
-    && ([l.sku, l.name].filter(Boolean).some(v => tx.includes(String(v).toLowerCase()))
-      || String(l.name || '').toLowerCase().split(/\W+/).some(w => w.length >= 4 && new RegExp(`\\b${w}s?\\b`).test(tx))));
+  const all = (order.lines || order.items || []).filter(l => String(pick(l, 'line_id', 'id')).toUpperCase() !== 'SHIP');
+  const full = all.filter(l => [l.sku, l.name].filter(Boolean).some(v => tx.includes(String(v).toLowerCase())));
+  if (full.length >= 2) return full;
+  return all.filter(l => full.includes(l) || String(l.name || '').toLowerCase().split(/\W+/).some(w => w.length >= 4 && new RegExp(`\\b${w}s?\\b`).test(tx)));
 }
 
 // R10/R10: one return with several lines; one approval for the largest applicable amount.
 async function processMulti(ctx, c) {
   const P = pol(ctx);
-  const { t, order, orderId, multi, mode, late, hand, fin, holiday, rd } = c;
+  const { t, order, orderId, multi, mode, late, hand, fin, holiday, rd, defect } = c;
+  const fault = !!c.merchantFault;
   const shipLine = (order.lines || []).find(l => String(pick(l, 'line_id', 'id')).toUpperCase() === 'SHIP');
-  if (shipLine && cents(ctx, pick(shipLine, 'paid', 'paid_cents')) > 0 && rd.reason && ['wrong_item', 'damaged'].includes(rd.reason)) return hand(['R5', 'R5', 'R11'], 'Shipping reimbursement cannot be executed safely.', 'ship');
+  const shipPaid = shipLine ? cents(ctx, pick(shipLine, 'paid', 'paid_cents')) : 0;
+  // R5: merchant error refunds the original shipping (what is left on it), only as a cash refund
+  let shipAmt = 0;
+  if (fault && shipPaid > 0) {
+    if (mode !== 'refund') return hand(['R5', 'R8', 'R11'], 'Shipping refund conflicts with a credit remedy; handed over.', 'ship');
+    const sRem = shipLine.remaining != null ? cents(ctx, shipLine.remaining) : shipPaid - cents(ctx, pick(shipLine, 'refunded')) - cents(ctx, pick(shipLine, 'credited'));
+    shipAmt = Math.max(0, Math.min(shipPaid, sRem));
+  }
   if (c.missing) return hand(['R7', 'R5', 'R11'], 'Incomplete items across several lines need staff.', 'multimissing');
   const items = [];
   for (const l of multi) {
@@ -610,15 +653,15 @@ async function processMulti(ctx, c) {
     items.push({ lineId: pick(l, 'line_id', 'id'), gross: Math.max(0, Math.min(paid, remaining)) });
   }
   const gross = items.reduce((s, i) => s + i.gross, 0);
-  const fee = P.return_label_fee;
+  const fee = fault ? 0 : P.return_label_fee;
   if (items.some(i => i.gross <= 0)) return hand(['R6', 'R5', 'R11'], 'A line has nothing left to pay.', 'multizero');
   if (items[0].gross < fee) return hand(['R5', 'R5', 'R11'], 'Fee shortfall; no partial payout.', 'multifee');
   items.forEach((i, n) => { i.net = i.gross - (n === 0 ? fee : 0); i.bonus = 0; });
   const net = items.reduce((s, i) => s + i.net, 0);
-  const top = net; // R10: combined net payout of the one return
-  const cl = late ? 'R2' : 'R1';
+  const top = net + shipAmt; // R10: combined payout of the one return, evaluated before any line moves
+  const cl = defect ? 'R3' : late ? 'R2' : 'R1';
   const ruleIds = ['R6', cl, 'R5', 'R11', 'R13', 'R17', 'R10', 'R16'];
-  const planKey = `${orderId}:multi:${mode}:${items.map(i => `${i.lineId}=${i.gross}/${i.net}`).join(',')}`;
+  const planKey = `${orderId}:multi:${mode}:${items.map(i => `${i.lineId}=${i.gross}/${i.net}`).join(',')}:ship${shipAmt}`;
   let approvalId;
   if (top > P.approval_limit) {
     const stored = ctx.state.get(`apr:${planKey}`);
@@ -631,13 +674,13 @@ async function processMulti(ctx, c) {
       const per = items.map(i => `${i.lineId} ${ctx.money.fmt(i.net)}`).join(', ');
       const r = await requestApproval(ctx, {
         tool: 'teamchat_request_approval',
-        args: { channel: P.approval_channel, subject: t, amount: ctx.money.toWorld(top), reason: `${mode} ${orderId}: lines ${per}; combined before fee ${ctx.money.fmt(gross)}, fee ${ctx.money.fmt(fee)}, net ${ctx.money.fmt(net)}. Ticket ${t}. Rules ${ruleIds.join(', ')}` },
+        args: { channel: P.approval_channel, subject: t, amount: ctx.money.toWorld(top), reason: `${mode} ${orderId}: lines ${per}; combined before fee ${ctx.money.fmt(gross)}, fee ${ctx.money.fmt(fee)}, net ${ctx.money.fmt(net)}${shipAmt ? `, shipping ${ctx.money.fmt(shipAmt)}` : ''}, total ${ctx.money.fmt(top)}. Ticket ${t}. Rules ${ruleIds.join(', ')}` },
         key: `approval:${planKey}`, subject: t, operation: `${mode}:${orderId}:multi`, amountCents: top,
-        meta: { ticket_id: t, order_id: orderId, mode, gross, net },
+        meta: { ticket_id: t, order_id: orderId, mode, gross, net, ship: shipAmt },
       });
       if (!r.approvalId) return hand(['R10', 'R14', 'R11'], 'Approval request returned no approval id.', 'noappr');
       ctx.state.set(`apr:${planKey}`, r.approvalId);
-      await say(ctx, t, 'hold', ['R10', ...ruleIds], `Your ${mode === 'credit' ? 'store credit' : 'refund'} for ${items.length} items (${per}; ${ctx.money.fmt(gross)} before the ${ctx.money.fmt(fee)} label fee, ${ctx.money.fmt(net)} net) needs a team approval first. Nothing has been issued yet; we'll update you.`, 'open');
+      await say(ctx, t, 'hold', ['R10', ...ruleIds], `Your ${mode === 'credit' ? 'store credit' : 'refund'} for ${items.length} items (${per}${shipAmt ? `; shipping ${ctx.money.fmt(shipAmt)}` : ''}; total ${ctx.money.fmt(top)}) needs a team approval first. Nothing has been issued yet; we'll update you.`, 'open');
       return { status: 'deferred', summary: `R10, R10: ${ctx.money.fmt(top)} exceeds the limit; approval ${r.approvalId} requested; all funds on hold.` };
     }
   }
@@ -648,8 +691,9 @@ async function processMulti(ctx, c) {
       const args = { order_id: orderId, line_id: i.lineId, amount: ctx.money.toWorld(i.net), reason: `Return per policy ${ruleIds.join(',')} ticket ${t}`, ...(mode === 'credit' ? { customer: String(c.customer || order.customer) } : {}) };
       await ctx.effect(tool, args, { key: `${mode}:${orderId}:${i.lineId}`, ...(approvalId ? { approvalId } : {}) });
     }
+    if (shipAmt > 0) await ctx.effect('payments_refund', { order_id: orderId, line_id: 'SHIP', amount: ctx.money.toWorld(shipAmt), reason: `Original shipping, merchant error, ticket ${t}` }, { key: `refund:${orderId}:SHIP`, ...(approvalId ? { approvalId } : {}) });
     const per = items.map(i => `${i.lineId} ${ctx.money.fmt(i.net)}`).join(', ');
-    await say(ctx, t, 'done-multi', ruleIds, `We've ${mode === 'credit' ? 'issued store credit' : 'submitted your refund'}: ${per} (${ctx.money.fmt(gross)} before the ${ctx.money.fmt(fee)} label fee, ${ctx.money.fmt(net)} net).${holiday ? ' The holiday window applied (R1).' : ''}`, mode === 'credit' ? 'solved' : 'open');
+    await say(ctx, t, 'done-multi', ruleIds, `We've ${mode === 'credit' ? 'issued store credit' : 'submitted your refund'}: ${per} (${ctx.money.fmt(gross)} before ${fee ? `the ${ctx.money.fmt(fee)} label fee` : 'fees'}, ${ctx.money.fmt(net)} net)${shipAmt ? ` plus original shipping ${ctx.money.fmt(shipAmt)}` : ''}.${holiday ? ' The holiday window applied (R1).' : ''}`, mode === 'credit' ? 'solved' : 'open');
     return fin({ status: 'handled', final: true, summary: `${ruleIds.join(', ')}: ${mode} ${per} issued.` });
   } catch (e) { return payFail(ctx, t, e); }
 }
