@@ -27,13 +27,13 @@ test('refund minus label fee, once across re-sends', async () => {
 });
 
 test('exactly at limit pays, one cent above asks approval', async () => {
-  let w = world(25000);
+  let w = world(25800);
   await run(w, [t]);
-  assert.equal(w.effects.find(e => e.tool === 'payments_refund').args.amount, 24200);
-  w = world(25001);
+  assert.equal(w.effects.find(e => e.tool === 'payments_refund').args.amount, 25000);
+  w = world(25801);
   const { outputs } = await run(w, [t]);
   assert.equal(outputs[0].status, 'deferred');
-  assert.ok(w.effects.some(e => e.tool === 'teamchat_request_approval'));
+  assert.equal(w.effects.find(e => e.tool === 'teamchat_request_approval').args.amount, 25001);
   assert.ok(!w.effects.some(e => e.tool === 'payments_refund'));
 });
 
@@ -62,7 +62,7 @@ const mkWorld = (line, order = {}, extra = {}) => fakeWorld({
 const runR = (w, rd, deliveries) => runApp({ policy, logic, world: w, reader: async () => rd, deliveries });
 
 test('approval first (no label), then decision pays once even if repeated', async () => {
-  const w = mkWorld({ paid: 25001, list_price: 25001, remaining: 25001 });
+  const w = mkWorld({ paid: 25801, list_price: 25801, remaining: 25801 });
   const rd = { condition: 'unused', remedy: 'refund' };
   const { outputs } = await runR(w, rd, [T2]);
   assert.equal(outputs[0].status, 'deferred');
@@ -73,7 +73,7 @@ test('approval first (no label), then decision pays once even if repeated', asyn
   const dec = (n) => ({ kind: 'approval.decided', virtual_now: '2026-12-16T10:05:00Z', payload: { approval_id: id, subject: 'O-1', amount: 25001, decision: 'approved', by: 'rosa', event_id: n } });
   const r2 = await runApp({ policy, logic, world: w, reader: async () => rd, deliveries: [T2, dec('E1'), dec('E2')] });
   assert.equal(w.effects.filter(e => e.tool === 'payments_refund').length, 1);
-  assert.equal(w.effects.find(e => e.tool === 'payments_refund').args.amount, 24201);
+  assert.equal(w.effects.find(e => e.tool === 'payments_refund').args.amount, 25001);
 });
 
 test('kit part: floor allocation then label fee', async () => {
@@ -121,7 +121,7 @@ test('reader returns nothing: text cues still lead to approval above limit', asy
   const w = fakeWorld({
     helpdesk_get_ticket: () => ({ ticket_id: 'T1', ticket: { customer: 'c1' }, text: 'Order O-1: the tent is unused and in original condition. I already shipped it back. Please refund my card.', merged_into: null }),
     helpdesk_customer_returns: () => ({ count: 0, returns: [] }),
-    payments_get_order: () => mk(25001),
+    payments_get_order: () => mk(25801),
   });
   const { outputs } = await runApp({ policy, logic, world: w, reader: async () => null, deliveries: [t, { ...t, request_id: 'x' }] });
   assert.equal(outputs[0].status, 'deferred');
@@ -141,7 +141,7 @@ test('two lines each under limit, combined over: one approval, nothing paid', as
   assert.equal(outputs[0].status, 'deferred');
   const reqs = w.effects.filter(e => e.tool === 'teamchat_request_approval');
   assert.equal(reqs.length, 1);
-  assert.equal(reqs[0].args.amount, 27000);
+  assert.equal(reqs[0].args.amount, 26200);
   assert.ok(!w.effects.some(e => e.tool === 'payments_refund'));
 });
 
@@ -160,4 +160,39 @@ test('day 30 is a full refund (R1), day 31 offers credit/exchange only (R2)', as
   await run(w, [t]);
   assert.ok(!w.effects.some(e => e.tool === 'payments_refund'));
   assert.ok(w.effects.some(e => e.tool === 'helpdesk_reply' && /R2/.test(e.args.text)));
+});
+
+test('defect first arising after the coverage year is declined (R3, R2)', async () => {
+  const w = fakeWorld({
+    helpdesk_get_ticket: () => ({ ticket_id: 'T1', ticket: { customer: 'c1' }, text: 'zipper first failed December 17, 2026 in normal use', merged_into: null }),
+    helpdesk_customer_returns: () => ({ count: 0, returns: [] }),
+    payments_get_order: () => ({ order_id: 'O-1', customer: 'c1', delivered_on: '2025-12-16', lines: [{ line_id: 'L1', sku: 'J', name: 'Jacket', paid: 12000, refunded: 0, remaining: 12000 }] }),
+  });
+  const d = { ...t, virtual_now: '2026-12-17T12:00:00Z' };
+  const { outputs } = await runApp({ policy, logic, world: w, reader: async () => ({ reason: 'defect', defect_clear: true, incident_date: '2026-12-17' }), deliveries: [d] });
+  assert.equal(outputs[0].status, 'handled');
+  assert.ok(w.effects.some(e => e.tool === 'helpdesk_set_status' && e.args.status === 'solved'));
+  assert.ok(!w.effects.some(e => /refund|credit|replacement|label/.test(e.tool)));
+});
+
+test('payment environment not verifiable: handed to a person, no payout (R13)', async () => {
+  const w = fakeWorld({
+    helpdesk_get_ticket: () => ({ ticket_id: 'T1', ticket: { customer: 'c1' }, text: 'refund please', merged_into: null }),
+    helpdesk_customer_returns: () => ({ count: 0, returns: [] }),
+    payments_get_order: () => { throw new Error('payments_get_order: payment environment could not be verified as test'); },
+  });
+  await run(w, [t]);
+  assert.ok(w.effects.some(e => e.tool === 'helpdesk_set_status' && e.args.status === 'with_person'));
+  assert.ok(!w.effects.some(e => /refund|credit/.test(e.tool)));
+});
+
+test('help desk 503 at the attempt limit: ticket left unread and pending (R14)', async () => {
+  let calls = 0;
+  const w = fakeWorld({
+    helpdesk_get_ticket: () => { calls++; throw new Error('helpdesk_get_ticket: 503 Service Unavailable'); },
+  });
+  const { outputs } = await run(w, [t]);
+  assert.equal(outputs[0].status, 'deferred');
+  assert.ok(calls <= policy.parameters.helpdesk_max_attempts, `calls ${calls}`);
+  assert.ok(!w.effects.some(e => /reply|status|refund/.test(e.tool)));
 });

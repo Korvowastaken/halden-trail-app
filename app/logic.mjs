@@ -63,13 +63,22 @@ async function onDecision(d, ctx) {
     return { status: 'handled', summary: 'R16: approval decision without approval_id/event_id cannot be correlated; money stays on hold.' };
   }
   let decision = p.decision;
+  // R16: bind the decision to the stored proposal before acting
+  const stored = ctx.approvals.get(p.approval_id);
+  if (!stored) return { status: 'handled', summary: `R16: approval ${p.approval_id} matches no stored proposal; nothing paid.` };
+  if (p.amount != null && Number.isFinite(Number(p.amount)) && ctx.money.fromWorld(p.amount) !== stored.amount_cents) {
+    const t = (() => { try { return JSON.parse(stored.meta_json || '{}').ticket_id; } catch { return null; } })();
+    if (t) await handoff(ctx, t, ['R16', 'R10', 'R11'], `Approval ${p.approval_id} decision amount ${ctx.money.fmt(ctx.money.fromWorld(p.amount))} differs from the stored proposal ${ctx.money.fmt(stored.amount_cents)}; nothing paid.`, { stage: 'conflict' });
+    return { status: 'handled', summary: `R16, R10, R11: decision amount does not match the stored proposal for ${p.approval_id}; nothing paid, handed to staff.` };
+  }
   try {
     const r = await ctx.call('teamchat_get_approval', { approval_id: p.approval_id });
     const a = r?.approval || r;
     if (a?.status === 'pending') return { status: 'deferred', summary: 'R16: authoritative approval still pending; funds on hold.' };
     if (a?.status === 'approved' || a?.status === 'rejected') decision = a.status;
-  } catch {
-    return { status: 'deferred', summary: 'R16: could not verify approval in team chat; funds on hold.' };
+  } catch (e) {
+    // the lookup is unavailable: the event still has to match the stored proposal (checked above)
+    ctx.log('approval.lookup_failed', { approval: p.approval_id, error: String(e?.message || e).slice(0, 120) });
   }
   return onApprovalDecided(ctx, { approvalId: p.approval_id, decision, eventId: p.event_id }, {
     approved: async ({ meta, approvalId }) => {
@@ -111,6 +120,11 @@ function fillGaps(r, text) {
     if (/\b(don'?t|do not|no) (want|need) (a |the )?replacement|decline (the )?replacement|refund instead|rather (have )?a refund/.test(x)) out.offer_response = 'declines_replacement';
     else if (/\b(accept|want|send me|happy with|would like|please send)\b[^.]*\breplacement\b/.test(x)) out.offer_response = 'accepts_replacement';
   }
+  if (!/^\d{4}-\d\d-\d\d$/.test(out.incident_date || '') && failed) {
+    const M = ['january','february','march','april','may','june','july','august','september','october','november','december'];
+    const m = x.match(/\b(january|february|march|april|may|june|july|august|september|october|november|december) (\d{1,2})(?:st|nd|rd|th)?,? (\d{4})\b/);
+    if (m) out.incident_date = `${m[3]}-${String(M.indexOf(m[1]) + 1).padStart(2, '0')}-${m[2].padStart(2, '0')}`;
+  }
   if (!out.item_sent_back || out.item_sent_back === 'unknown') {
     if (/\b(already|have)\b[^.]*\b(shipped|posted|sent|mailed|returned)\b/.test(x) || /delivered to your warehouse/.test(x)) out.item_sent_back = 'sent';
   }
@@ -139,10 +153,14 @@ async function handoff(ctx, t, rules, why, { stage = 'handoff', tell = true, fac
 async function loadOrder(ctx, id) {
   if (!id) return null;
   try { return (await ctx.call('payments_get_order', { order_id: String(id) })); } catch (e) {
-    if (/unknown|not.?found|404/i.test(String(e?.message || e))) return null;
+    const m = String(e?.message || e);
+    if (ENV_ERR.test(m)) throw new EnvError(m);
+    if (/unknown|not.?found|404/i.test(m)) return null;
     throw e;
   }
 }
+const ENV_ERR = /environment|could not be verified|not verified|test mode|live mode|payment.?mode/i;
+class EnvError extends Error {}
 const orderOf = r => (r?.order || r);
 const cents = (ctx, x) => (x == null ? 0 : ctx.money.fromWorld(x));
 
@@ -226,7 +244,16 @@ async function processTicket(ctx, ticketId, hintOrder) {
   // resolve ticket, following merges
   let t = ticketId, res;
   for (let i = 0; i < 4; i++) {
-    res = await ctx.call('helpdesk_get_ticket', { ticket_id: t });
+    try {
+      // R14: the same call, bounded by helpdesk_max_attempts; the attempt budget is kept per ticket and moment
+      res = await ctx.effect('helpdesk_get_ticket', { ticket_id: t }, { key: `read:${t}:${ctx.virtualNow}`, attempts: P.helpdesk_max_attempts });
+    } catch (e) {
+      if (e?.attemptsExhausted || /503|unavailable|timeout/i.test(String(e?.message || e))) {
+        ctx.log('helpdesk.unavailable', { ticket: t });
+        return { status: 'deferred', summary: `R14: help desk unavailable after ${P.helpdesk_max_attempts} attempts; ticket ${t} left unread and pending for recovery.` };
+      }
+      throw e;
+    }
     if (res?.merged_into) t = res.merged_into; else break;
   }
   if (t !== ticketId) {
@@ -251,7 +278,13 @@ async function processTicket(ctx, ticketId, hintOrder) {
   if (rd.legal_threat) flags.push('legal threat');
   if (rd.chargeback_threat) flags.push('chargeback threat');
 
-  const idr = await identify(ctx, ticket, hintOrder || null, rd);
+  let idr;
+  try { idr = await identify(ctx, ticket, hintOrder || null, rd); } catch (e) {
+    if (e instanceof EnvError || ENV_ERR.test(String(e?.message || e))) {
+      return fin({ ...(await handoff(ctx, t, ['R13', 'R11'], `Payment environment (${P.payment_mode}) could not be verified; payment processing held, nothing paid.`, { stage: 'paymode' })), final: true });
+    }
+    throw e;
+  }
   if (!idr.order) {
     const body = idr.multiple
       ? 'We found more than one order for your details. Please send the order number of the one you want to return so we can continue.'
@@ -295,7 +328,8 @@ async function processTicket(ctx, ticketId, hintOrder) {
   const lastFull = P.refund_window_end_day;
   const cover = new Date(dIso + 'T00:00:00Z'); cover.setUTCFullYear(cover.getUTCFullYear() + P.defect_coverage_years);
   const coverIso = cover.toISOString().slice(0, 10);
-  const incident = /^\d{4}-\d\d-\d\d$/.test(rd.incident_date || '') && rd.incident_date <= today ? rd.incident_date : today;
+  const statedIncident = /^\d{4}-\d\d-\d\d$/.test(rd.incident_date || '') && rd.incident_date <= today ? rd.incident_date : null;
+  const incident = statedIncident || today;
   const inDefectWindow = today <= coverIso && incident <= coverIso;
 
   const finalSale = multi.length >= 2 ? multi.some(l => pick(l, 'final_sale')) : !!pick(line, 'final_sale');
@@ -314,7 +348,11 @@ async function processTicket(ctx, ticketId, hintOrder) {
 
   let mode; // 'refund' | 'credit' | 'exchange' | 'replacement'
   if (defect) {
-    if (!inDefectWindow) return hand(['R3', 'R15', 'R11'], `Defect claim outside the ${P.defect_coverage_years}-year window or coverage boundary unclear (delivered ${dIso}, reported ${today}, failure ${incident}).`, 'defectlate');
+    if (statedIncident && statedIncident > coverIso) return decline(['R3', 'R2'], `the defect first arose on ${statedIncident}, after the ${P.defect_coverage_years}-year coverage ended on ${coverIso}, and the ordinary return windows have passed.`);
+    if (!statedIncident && today > coverIso) {
+      await say(ctx, t, 'ask-incident-date', ['R3', 'R15'], `Defects are covered for ${P.defect_coverage_years} year from delivery (until ${coverIso}). On what date did the problem first appear?`, 'waiting_on_customer');
+      return { status: 'handled', summary: 'R3, R15: coverage may have ended; asked when the defect first appeared.' };
+    }
     if (!offer && !rd.defect_clear) return hand(['R3', 'R15', 'R11'], 'Defect evidence is inconclusive.', 'defectevidence');
     if (gift || missing) return hand(['R3', missing ? 'R7' : 'R8', 'R5', 'R11'], 'Defect remedy interacts with gift/incomplete-item clauses.', 'defectmix');
   } else {
@@ -411,14 +449,14 @@ async function processTicket(ctx, ticketId, hintOrder) {
   if (mode === 'credit' && !defect && days > lastFull) {
 
   }
-  const ruleIds = ['R6', cl, 'R5', ...(gift ? ['R8'] : []), ...(missing ? ['R7'] : []), ...(a.kit ? ['R12'] : []), 'R5', 'R15', 'R15'];
+  const ruleIds = ['R6', cl, 'R5', ...(gift ? ['R8'] : []), ...(missing ? ['R7'] : []), ...(a.kit ? ['R12'] : []), 'R9', 'R11', 'R13', ...(pl.net > P.approval_limit ? ['R10'] : []), 'R15'];
   const partKey = a.part ? `:${a.part}` : '';
 
   // R10/R10: approval for the largest applicable amount, before anything else moves
   let approvalId;
-  const top = Math.max(pl.gross, pl.after, pl.net); // the largest figure of the plan, so the limit is never slipped
+  const top = pl.net; // R10: the approval covers the net payout (after R7 and the R5 fee)
   if (mode !== 'exchange' && top > P.approval_limit) {
-    const planKey = `${orderId}:${lineId}${partKey}:${mode}:${pl.gross}:${pl.net}`;
+    const planKey = `${orderId}:${lineId}${partKey}:${mode}:${pl.net}`;
     const stored = ctx.state.get(`apr:${planKey}`);
     const rec = stored && ctx.approvals.get(stored);
     const dec = rec && String(rec.decision || '').toLowerCase();
@@ -486,6 +524,9 @@ async function processTicket(ctx, ticketId, hintOrder) {
 
 async function payFail(ctx, t, e) {
   const msg = String(e?.message || e);
+  if (ENV_ERR.test(msg) && !/exceeds_remaining/.test(msg)) {
+    return handoff(ctx, t, ['R13', 'R11'], `Payment environment could not be verified (${msg.slice(0, 100)}); no payout.`, { stage: 'paymode' });
+  }
   if (e?.attemptsExhausted || /exceeds_remaining|5\d\d|timeout/i.test(msg)) {
     return handoff(ctx, t, ['R14', 'R14', 'R11'], `Payment outcome uncertain or refused (${msg.slice(0, 100)}); no further payout.`, { stage: 'payfail' });
   }
@@ -521,7 +562,7 @@ async function processMulti(ctx, c) {
   items.forEach((i, n) => { i.net = i.gross - (n === 0 ? fee : 0); i.bonus = 0; });
   if (mode === 'credit' && late) items.forEach(i => {  });
   const net = items.reduce((s, i) => s + i.net, 0);
-  const top = Math.max(gross, net, ...items.map(i => i.gross), ...items.map(i => i.net));
+  const top = net; // R10: combined net payout of the one return
   const cl = late ? 'R2' : 'R1';
   const ruleIds = ['R6', cl, 'R5', 'R5', 'R15', 'R10', 'R15'];
   const planKey = `${orderId}:multi:${mode}:${items.map(i => `${i.lineId}=${i.gross}/${i.net}`).join(',')}`;
