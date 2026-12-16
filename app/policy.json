@@ -1,52 +1,48 @@
 {
-  "mold_version": 6,
+  "mold_version": 7,
   "parameters": {
+    "spec_version": 1,
     "factory_contract_version": 1,
-    "returns_policy_version": 2,
+    "returns_policy_version": 1,
     "returns_policy_updated_on": "2026-11-01",
-    "returns_policy_v2_effective_date": "2026-12-16",
-    "weekly_return_request_volume": 400,
-    "routine_close_target_pct": 70,
+    "estimated_weekly_requests": 400,
+    "routine_close_target": 70,
     "policy_breaking_refund_target": 0,
-    "delivery_day_index": 0,
-    "standard_return_last_day": 30,
-    "holiday_delivery_start": "2026-11-15",
-    "holiday_delivery_end": "2026-12-31",
-    "holiday_return_last_day": 45,
-    "late_return_first_day": 31,
-    "holiday_late_return_first_day": 46,
-    "late_return_last_day": 60,
-    "late_credit_bonus_pct": 10,
-    "defect_coverage_years": 1,
+    "delivery_day": 0,
+    "refund_window_last_day": 30,
+    "late_window_first_day": 31,
+    "late_window_last_day": 60,
+    "defect_window": 1,
+    "full_item_rate": 100,
     "label_fee": 8,
     "label_fee_max_applications": 1,
-    "incomplete_item_deduction_pct": 15,
-    "approval_limit": 150,
+    "incomplete_item_deduction": 15,
+    "approval_limit": 250,
     "approval_channel": "refund-approvals",
-    "return_history_limit": 3,
     "return_history_days": 90,
-    "payment_mode": "test",
+    "return_history_limit": 3,
     "helpdesk_retry_status": 503,
-    "helpdesk_retry_delay_seconds": 1,
-    "helpdesk_attempt_limit": 3
+    "helpdesk_retry_delay": 1,
+    "helpdesk_retry_max": 3,
+    "cents_per_usd": 100
   },
   "guard": {
-    "approval_limit": 150,
+    "approval_limit": 250,
     "money_tools": {
-      "payments_refund": "amount",
-      "payments_credit": "amount"
+      "payments_credit": "amount",
+      "payments_refund": "amount"
     }
   },
   "money_unit": "cents",
   "approval": {
-    "channel": "refund-approvals",
-    "decision_kind": "approval.decided",
+    "limit": 250,
     "inclusive_limit_needs_approval": false,
-    "limit": 150,
-    "request_tool": "teamchat_request_approval"
+    "channel": "refund-approvals",
+    "request_tool": "teamchat_request_approval",
+    "decision_kind": "approval.decided"
   },
   "replies": {
-    "style": "Plain and short. Name the applicable clause by ID and explain the customer-facing outcome or next step. Describe a submitted refund as pending settlement until settlement is verified.",
+    "style": "Plain and short. State the outcome or the specific information needed and name the applicable policy clause. For an unresolved technical issue, describe what is pending without claiming a policy outcome or completed payment.",
     "sign_off": "Halden Trail Support",
     "cite_rules": true
   }
