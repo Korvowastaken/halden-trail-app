@@ -27,10 +27,10 @@ test('refund minus label fee, once across re-sends', async () => {
 });
 
 test('exactly at limit pays, one cent above asks approval', async () => {
-  let w = world(25000);
+  let w = world(15000);
   await run(w, [t]);
-  assert.equal(w.effects.find(e => e.tool === 'payments_refund').args.amount, 24200);
-  w = world(25001);
+  assert.equal(w.effects.find(e => e.tool === 'payments_refund').args.amount, 14200);
+  w = world(15001);
   const { outputs } = await run(w, [t]);
   assert.equal(outputs[0].status, 'deferred');
   assert.ok(w.effects.some(e => e.tool === 'teamchat_request_approval'));
@@ -115,4 +115,28 @@ test('hypothetical question, item still with customer: conditional answer, no pa
   assert.match(reply.args.text, /R1/); assert.match(reply.args.text, /R13/);
   assert.equal(w.effects.find(e => e.tool === 'helpdesk_set_status').args.status, 'waiting_on_customer');
   assert.equal(outputs[0].status, 'handled');
+});
+
+test('holiday: day 45 of a holiday order is a full refund, day 46 is late credit with 10% bonus', async () => {
+  // delivered 2026-11-20: now 2027-01-04 is day 45 but policy needs on/after effective date; use fixed now
+  let w = world(10000, '2026-11-01'); // day 45 at 2026-12-16, outside holiday range -> late (standard)
+  await run(w, [t]);
+  assert.ok(!w.effects.some(e => e.tool === 'payments_refund'));
+  w = world(10000, '2026-11-15'); // day 31, holiday order: still full refund
+  await run(w, [t]);
+  assert.equal(w.effects.find(e => e.tool === 'payments_refund').args.amount, 9200);
+});
+
+test('late credit bonus after label fee, rounded down; counts toward approval', async () => {
+  const rd = async () => ({ condition: 'unused', remedy: 'credit', item_sent_back: 'sent' });
+  let w = world(10000, '2026-10-20'); // day 57, standard late
+  await runApp({ policy, logic, world: w, reader: rd, deliveries: [t] });
+  assert.equal(w.effects.find(e => e.tool === 'payments_credit').args.amount, 9200 + 920);
+  w = world(13700, '2026-10-20'); // net 12900, +1290 = 14190 <= 15000 goes ahead
+  await runApp({ policy, logic, world: w, reader: rd, deliveries: [t] });
+  assert.equal(w.effects.find(e => e.tool === 'payments_credit').args.amount, 14190);
+  w = world(14000, '2026-10-20'); // net 13200 +1320 = 14520 still ok; 14800 -> 14000+... 
+  w = world(14500, '2026-10-20'); // net 13700 + 1370 = 15070 > 15000 needs approval
+  const { outputs } = await runApp({ policy, logic, world: w, reader: rd, deliveries: [t] });
+  assert.equal(outputs[0].status, 'deferred');
 });

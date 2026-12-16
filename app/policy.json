@@ -1,7 +1,7 @@
 {
-  "mold_version": 1,
+  "mold_version": 2,
   "parameters": {
-    "spec_version": 1,
+    "spec_version": 2,
     "factory_contract_version": 1,
     "returns_policy_version": 1,
     "returns_policy_updated_on": "2026-11-01",
@@ -10,12 +10,18 @@
     "policy_violating_refund_target": 0,
     "delivery_day_index": 0,
     "standard_return_last_day": 30,
+    "holiday_return_last_day": 45,
+    "holiday_delivery_first_date": "2026-11-15",
+    "holiday_delivery_last_date": "2026-12-31",
+    "holiday_policy_effective_date": "2026-12-16",
     "late_return_first_day": 31,
+    "holiday_late_return_first_day": 46,
     "late_return_last_day": 60,
+    "late_credit_bonus": 10,
     "defect_coverage_window": 1,
     "return_label_fee": 800,
     "incomplete_item_deduction": 15,
-    "approval_limit": 25000,
+    "approval_limit": 15000,
     "approval_channel": "#refund-approvals",
     "repeat_return_lookback": 90,
     "repeat_return_handoff_threshold": 3,
@@ -23,7 +29,7 @@
     "server_error_class": "5xx"
   },
   "guard": {
-    "approval_limit": 25000,
+    "approval_limit": 15000,
     "money_tools": {
       "payments_refund": "amount",
       "payments_credit": "amount"
@@ -31,14 +37,14 @@
   },
   "money_unit": "cents",
   "approval": {
-    "limit": 25000,
-    "inclusive_limit_needs_approval": false,
     "channel": "#refund-approvals",
-    "request_tool": "teamchat_request_approval",
-    "decision_kind": "approval.decided"
+    "decision_kind": "approval.decided",
+    "inclusive_limit_needs_approval": false,
+    "limit": 15000,
+    "request_tool": "teamchat_request_approval"
   },
   "replies": {
-    "style": "Use plain, short replies. Name the applicable clause ID and explain the decision in everyday language. Ask for the specific missing detail or customer choice. Distinguish an offer, an approval hold, a submission and a confirmed outcome. Source Q19 ivy and request.",
+    "style": "Use plain, short replies. Name the applicable clause ID and explain the decision in everyday language. Ask for the specific missing detail or customer choice. Distinguish an offer, an approval hold, a submission and a confirmed outcome. When a holiday window or late-credit bonus applies, say so under R1 or R2. Source Q19 ivy and request.",
     "sign_off": "Halden Trail Support",
     "cite_rules": true
   }

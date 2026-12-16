@@ -252,6 +252,9 @@ async function processTicket(ctx, ticketId, hintOrder) {
   const today = ctx.dates.isoDate(ctx.now);
   const days = ctx.dates.daysBetween(delivered, ctx.now);
   const dIso = ctx.dates.isoDate(delivered);
+  // R1/R2: the holiday window applies to holiday-range deliveries on or after the effective date
+  const holiday = today >= P.holiday_policy_effective_date && dIso >= P.holiday_delivery_first_date && dIso <= P.holiday_delivery_last_date;
+  const lastFull = holiday ? P.holiday_return_last_day : P.standard_return_last_day;
   const cover = new Date(dIso + 'T00:00:00Z'); cover.setUTCFullYear(cover.getUTCFullYear() + P.defect_coverage_window);
   const coverIso = cover.toISOString().slice(0, 10);
   const incident = /^\d{4}-\d\d-\d\d$/.test(rd.incident_date || '') && rd.incident_date <= today ? rd.incident_date : today;
@@ -319,18 +322,18 @@ async function processTicket(ctx, ticketId, hintOrder) {
   if (!defect) {
     built = await buildPlan();
     if (built.out) return built.out;
-    if (days <= P.standard_return_last_day) {
+    if (days <= lastFull) {
       mode = gift ? 'credit' : (rd.remedy === 'credit' ? 'credit' : rd.remedy === 'exchange' ? 'exchange' : (rd.remedy === 'refund' ? 'refund' : null));
       if (!mode) { await say(ctx, t, 'ask-remedy', ['R1', 'R13'], 'You can have a full refund, store credit or an exchange. Which would you like?', 'waiting_on_customer'); return { status: 'handled', summary: 'R1, R13: asked for remedy choice.' }; }
     } else {
       mode = rd.remedy === 'exchange' ? 'exchange' : rd.remedy === 'credit' ? 'credit' : null;
-      if (!mode) { await say(ctx, t, 'ask-late-remedy', ['R2'], `Your return is past ${P.standard_return_last_day} days, so we can offer store credit or an exchange (no cash refund). Which would you like?`, 'waiting_on_customer'); return { status: 'handled', summary: 'R2: offered credit or exchange; waiting on customer.' }; }
+      if (!mode) { await say(ctx, t, 'ask-late-remedy', ['R2'], `Your return is past ${lastFull} days, so we can offer store credit or an exchange (no cash refund). Which would you like?`, 'waiting_on_customer'); return { status: 'handled', summary: 'R2: offered credit or exchange; waiting on customer.' }; }
       if (gift && mode === 'exchange') mode = 'credit';
     }
   }
 
   const base = { order_id: orderId, line_id: lineId };
-  const cl = defect ? 'R3' : days <= P.standard_return_last_day ? 'R1' : 'R2';
+  const cl = defect ? 'R3' : days <= lastFull ? 'R1' : 'R2';
 
   // R3: accepted replacement; out of stock falls back to the item refund (R20)
   if (mode === 'replacement') {
@@ -353,12 +356,18 @@ async function processTicket(ctx, ticketId, hintOrder) {
   if (mode !== 'exchange' && pl.net <= 0) return hand(['R6', 'R14', 'R19'], 'Nothing is payable on this line after prior payouts and deductions.', 'zero');
   if (mode === 'exchange' && (pl.fee || missing)) return hand(['R14', 'R19'], 'Exchange with a fee/deduction: collection cannot be executed safely.', 'exfee');
 
+  // R2/R10: late-return store credit gets the bonus after the label fee, rounded down
+  let bonus = 0;
+  if (mode === 'credit' && !defect && days > lastFull) {
+    bonus = Math.floor(pl.net * P.late_credit_bonus / 100);
+    pl.net += bonus;
+  }
   const ruleIds = ['R6', cl, 'R5', ...(gift ? ['R8'] : []), ...(missing ? ['R7'] : []), ...(a.kit ? ['R12'] : []), 'R14', 'R13', 'R18'];
   const partKey = a.part ? `:${a.part}` : '';
 
   // R10/R15: approval for the largest applicable amount, before anything else moves
   let approvalId;
-  const top = Math.max(pl.gross, pl.after, pl.net);
+  const top = Math.max(pl.gross, pl.after, pl.net); // pl.net already includes any R2 bonus
   if (mode !== 'exchange' && top > P.approval_limit) {
     const planKey = `${orderId}:${lineId}${partKey}:${mode}:${pl.gross}:${pl.net}`;
     const stored = ctx.state.get(`apr:${planKey}`);
@@ -416,7 +425,7 @@ async function processTicket(ctx, ticketId, hintOrder) {
     await ctx.effect(tool, args, opt(`${mode}:${orderId}:${lineId}${partKey}`));
     const detail = `${ctx.money.fmt(pl.net)}${pl.fee ? ` (after the ${ctx.money.fmt(pl.fee)} label fee)` : ''}`;
     if (mode === 'credit') {
-      await say(ctx, t, 'done-credit', ruleIds, `Your store credit of ${detail} has been issued.`, 'solved');
+      await say(ctx, t, 'done-credit', ruleIds, `Your store credit of ${detail} has been issued.${bonus ? ` It includes a ${ctx.money.fmt(bonus)} late-return bonus (R2).` : ''}${holiday ? ' The holiday return window applied to your order (R1).' : ''}`, 'solved');
       return fin({ status: 'handled', final: true, summary: `${ruleIds.join(', ')}: credit ${ctx.money.fmt(pl.net)} issued.` });
     }
     await say(ctx, t, 'done-refund', ruleIds, `We've submitted your refund of ${detail} to your original payment method. It will settle in a few days.`, 'open');

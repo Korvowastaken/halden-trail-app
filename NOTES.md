@@ -1,9 +1,8 @@
-# Round 3 notes (restored to 1.1.0-r2 code, then one fix)
-- Fix (R1, R13, C-R1-01): a customer who only asks "can I get a refund if I return it" and still has the item no longer gets a payout.
-  The reader schema has a new `question_only` flag. `item_sent_back` now reads 'not_sent' when the customer still has the item or hasn't started a return.
-- With `question_only` (and not already sent), the app replies conditionally with R1, R13 and the amount, sets waiting_on_customer, and creates no label and no refund.
-- Unchanged: the r2 flow for R12 (kit parts) and R15 (approval first, largest amount, subject = order id).
-- Earlier design still holds: approval before any label (R10/R15); replacement offer kept in state (R3); fee shortfall hands off (R14, R5, R7); declines note R18 plus the policy version.
-- Open: this relies on the reader setting `question_only` or `not_sent`. A message that mentions neither still pays out once the remedy is stated.
-- Open: whether `text` holds only the latest message; shipping reimbursement is always handed off; the defect boundary counts the anniversary day as covered.
-- Tests: tests/logic.test.mjs (10 pass). Run with `node --test tests/logic.test.mjs`; `node --test tests/` fails on this Node.
+# Round 4 notes (change order halden-change-1, spec v2)
+- R1: holiday window (45 days) when delivery date is in the holiday range and today >= holiday_policy_effective_date; else 30. Read from policy parameters.
+- R2: late period starts after the applicable full-refund window; 10% bonus (rounded down) on late store credit after the label fee. Not on refunds, exchanges or R3.
+- R10/R15: limit now 15000 from policy; the bonus counts in the compared amount (net includes bonus).
+- Tests updated for the $150 limit; added holiday and bonus tests (12 pass). Run `node --test tests/logic.test.mjs`.
+- Open: the R15 approval compares the pre-deduction amount, so a $150 item can pass but $150.01 asks.
+- Open: the holiday window test only covers days via fixed now 2026-12-16; no day 45/46 holiday boundary test yet.
+- Open: reader must set question_only / not_sent (from round 3); shipping reimbursement always handed off.
