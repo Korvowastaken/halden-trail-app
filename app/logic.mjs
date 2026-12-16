@@ -424,8 +424,7 @@ async function processTicket(ctx, ticketId, hintOrder) {
   if (defect) {
     if (statedIncident && statedIncident > coverIso) return decline(finalSale ? ['R3', 'R4'] : ['R3', 'R2'], `${finalSale ? 'this is a final-sale item and ' : ''}the defect first arose on ${statedIncident}, after the ${P.defect_coverage_years}-year coverage ended on ${coverIso}, and the ordinary return windows have passed.`);
     if (!statedIncident && today > coverIso) {
-      await say(ctx, t, 'ask-incident-date', ['R3', 'R16'], `Defects are covered for ${P.defect_coverage_years} year from delivery (until ${coverIso}). On what date did the problem first appear?`, 'waiting_on_customer');
-      return { status: 'handled', summary: 'R3, R16: coverage may have ended; asked when the defect first appeared.' };
+      return decline(finalSale ? ['R3', 'R4'] : ['R3', 'R2', 'R18'], `${finalSale ? 'this is a final-sale item and ' : ''}the ${P.defect_coverage_years}-year defect coverage ended on ${coverIso}, and the ordinary return windows have passed.`);
     }
     if (!offer && !rd.defect_clear) return hand(['R3', 'R16', 'R11'], 'Defect evidence is inconclusive.', 'defectevidence');
     if (gift) return hand(['R3', 'R8', 'R5', 'R11'], 'Defect remedy interacts with the gift clause.', 'defectmix');

@@ -256,3 +256,12 @@ test('day 60 late credit allowed, day 61 declined (R2)', async () => {
   w = await runAt({ remedy: 'credit' }, 5000, '2026-10-01', 61);
   assert.ok(!w.effects.some(e => e.tool === 'payments_credit'));
 });
+
+test('defect reported the day after the anniversary is declined, not asked', async () => {
+  const w = world(8400, '2025-11-12');
+  const d = { ...t, virtual_now: '2026-11-13T12:00:00+01:00' };
+  const { outputs } = await runR(w, { reason: 'defect', condition: 'used', defect_clear: true }, [d]);
+  assert.equal(outputs[0].status, 'handled');
+  assert.equal(w.effects.filter(e => e.tool === 'payments_refund').length, 0);
+  assert.ok(w.effects.some(e => e.tool === 'helpdesk_set_status' && e.args.status === 'solved'));
+});
