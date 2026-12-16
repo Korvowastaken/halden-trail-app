@@ -107,7 +107,11 @@ test('late-return decline records policy version note', async () => {
 });
 
 test('hypothetical question, item still with customer: conditional answer, no payout (R1, R13)', async () => {
-  const w = world(5000, '2026-11-01');
+  const w = fakeWorld({
+    helpdesk_get_ticket: () => ({ ticket_id: 'T1', ticket: { customer: 'c1' }, text: 'If I return my tent would I get a refund? It is still unused.', merged_into: null }),
+    helpdesk_customer_returns: () => ({ count: 0, returns: [] }),
+    payments_get_order: () => mk(5000, '2026-11-01'),
+  });
   const q = async () => ({ condition: 'unused', remedy: 'refund', item_sent_back: 'not_sent', question_only: true });
   const { outputs } = await runApp({ policy, logic, world: w, reader: q, deliveries: [{ ...t, virtual_now: '2026-12-01T12:00:00Z' }] });
   assert.ok(!w.effects.some(e => e.tool === 'payments_refund' || e.tool === 'payments_label'));
@@ -192,9 +196,10 @@ test('help desk 503 at the attempt limit: ticket left unread and pending (R14)',
     helpdesk_get_ticket: () => { calls++; throw new Error('helpdesk_get_ticket: 503 Service Unavailable'); },
   });
   const { outputs } = await run(w, [t]);
-  assert.equal(outputs[0].status, 'deferred');
+  assert.equal(outputs[0].status, 'handled');
   assert.ok(calls <= policy.parameters.helpdesk_attempt_limit, `calls ${calls}`);
-  assert.ok(!w.effects.some(e => /reply|status|refund/.test(e.tool)));
+  assert.equal(w.effects.find(e => e.tool === 'helpdesk_set_status').args.status, 'with_person');
+  assert.ok(!w.effects.some(e => /refund|credit|label/.test(e.tool)));
 });
 
 // ---- round 10: defect refund after declined replacement; final-sale defect after coverage ----
