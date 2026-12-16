@@ -1,7 +1,11 @@
-# Round 8 notes (halden-change-1, spec v2)
-- Fix R3/R4: a defect report that already accepts a same-item replacement in the first message now sends the replacement (+free label) at once; no refund/credit.
-- fillGaps() also detects accept/decline of a replacement from text, and more failure words (snapped, came off).
-- Offer-first flow unchanged when the customer has not accepted.
-- Added test for final-sale defect with accepted replacement.
-- Open: no day 45/46 boundary test; shipping reimbursement always handed off.
-- Open: revalidation after approval reruns the whole flow.
+# Round 9 notes (halden-order-1, mold v3)
+- Migrated logic.mjs to v3: rule ids renumbered (R13 test payments, R14 retries, R15 record/reply, R16 approval dedupe; fee/shipping = R5, approval = R10, handoff = R11).
+- Parameter names now v3 (refund_window_end_day, late_return_end_day, defect_coverage_years, missing_parts_deduction, return_history_*).
+- Removed v2-only logic: holiday window, late-credit bonus.
+- R7 deduction applied to the allocation, then capped at remaining, then fee once, floored at 0 (D9).
+- Added R13 check: order with a non-test payment mode is handed off.
+- Help desk replies use attempts = helpdesk_max_attempts (R14).
+- Tests updated for limit 25000; added day 30/31 test.
+- Open: approval uses the largest of gross/after/net (conservative); confirm vs. net payout.
+- Open: shipping reimbursement always handed off; revalidation after approval reruns the whole flow.
+- Open: no 60/61 and 90/91 boundary tests; refund.settled only acknowledged.

@@ -36,18 +36,18 @@ export const handle = route({
   'ticket.created': (d, ctx) => onTicket(d, ctx),
   'approval.decided': (d, ctx) => onDecision(d, ctx),
   'schedule.*': async d => ({ status: 'handled', summary: `Scheduled job ${d.kind} recognised; the specification enables no jobs, nothing to do.` }),
-  'refund.settled': async () => ({ status: 'handled', summary: 'Settlement event noted; R17 reconciles only through verified records or staff review.' }),
+  'refund.settled': async () => ({ status: 'handled', summary: 'Settlement event noted; R16 reconciles only through verified records or staff review.' }),
 }, { 'ticket.new': 'ticket.created', 'approval.decision': 'approval.decided' });
 
 export async function onError(d, ctx, error) {
   const id = d?.payload?.ticket_id || d?.payload?.subject;
   if (id) {
     try {
-      await ctx.effect('helpdesk_note', { ticket_id: id, text: `R16, R19: the app could not finish (${String(error?.message || error).slice(0, 120)}). Handed to staff; completed effects are in the journal.` }, { key: `note:${id}:error` });
+      await ctx.effect('helpdesk_note', { ticket_id: id, text: `R14, R11: the app could not finish (${String(error?.message || error).slice(0, 120)}). Handed to staff; completed effects are in the journal.` }, { key: `note:${id}:error` });
       await ctx.effect('helpdesk_set_status', { ticket_id: id, status: 'open' }, { key: `status:${id}:error` });
     } catch {}
   }
-  return { status: 'handled', summary: 'R16, R19: transient failure; ticket left open for a person.' };
+  return { status: 'handled', summary: 'R14, R11: transient failure; ticket left open for a person.' };
 }
 
 // ---------- delivery handlers ----------
@@ -79,8 +79,8 @@ async function onDecision(d, ctx) {
     },
     denied: async ({ meta, approvalId }) => {
       const t = meta.ticket_id || p.subject;
-      if (t) await handoff(ctx, t, ['R10', 'R15', 'R19'], `Approval ${approvalId} was rejected. No funds issued and no other remedy substituted.`, { stage: 'rejected' });
-      return { status: 'handled', summary: `R10, R15, R19: approval ${approvalId} rejected; handed to staff, nothing paid.` };
+      if (t) await handoff(ctx, t, ['R10', 'R16', 'R11'], `Approval ${approvalId} was rejected. No funds issued and no other remedy substituted.`, { stage: 'rejected' });
+      return { status: 'handled', summary: `R10, R16, R11: approval ${approvalId} rejected; handed to staff, nothing paid.` };
     },
   });
 }
@@ -118,12 +118,14 @@ function fillGaps(r, text) {
 }
 
 async function say(ctx, t, stage, rules, body, status) {
+  rules = [...new Set(rules)];
   const text = `${body}\n\nRules: ${rules.join(', ')}.\n${SIGN}`;
-  await ctx.effect('helpdesk_reply', { ticket_id: t, text }, { key: `reply:${t}:${stage}:${hash(text)}` });
+  await ctx.effect('helpdesk_reply', { ticket_id: t, text }, { key: `reply:${t}:${stage}:${hash(text)}`, attempts: ctx.policy.parameters.helpdesk_max_attempts });
   if (status) await ctx.effect('helpdesk_set_status', { ticket_id: t, status }, { key: `status:${t}:${status}:${stage}` });
 }
 
 async function handoff(ctx, t, rules, why, { stage = 'handoff', tell = true, facts = '' } = {}) {
+  rules = [...new Set(rules)];
   const note = `${rules.join(', ')} (${POLICY_VERSION_NOTE(ctx.policy.parameters.returns_policy_version)}): ${why} ${facts}`.trim();
   await ctx.effect('helpdesk_note', { ticket_id: t, text: note }, { key: `note:${t}:${stage}:${hash(note)}` });
   if (tell) {
@@ -206,11 +208,11 @@ function planFor(ctx, { line, a, missing, merchantFault }) {
   const remaining = line.remaining != null ? cents(ctx, line.remaining) : cents(ctx, pick(line, 'paid', 'paid_cents')) - refunded - credited;
   const prior = refunded + credited;
   const gross = Math.max(0, Math.min(a.paid, remaining));
-  if (missing && prior > 0) return { handoff: 'R7, R14: prior payouts change the incomplete-item deduction base.' };
-  const after = missing ? Math.floor(gross * (100 - P.incomplete_item_deduction) / 100) : gross;
+  const ded = missing ? Math.floor(a.paid * (100 - P.missing_parts_deduction) / 100) : a.paid;
+  const after = Math.max(0, Math.min(ded, remaining));
   const fee = merchantFault ? 0 : P.return_label_fee;
-  if (after < fee) return { handoff: `R14, R5${missing ? ', R7' : ''}: item value after deductions (${ctx.money.fmt(after)}) is below the ${ctx.money.fmt(fee)} label fee, a fee shortfall that cannot be charged; no partial payout.` };
-  const net = Math.max(P.minimum_payout, after - fee);
+  if (after < fee) return { handoff: `R5, R5${missing ? ', R7' : ''}: item value after deductions (${ctx.money.fmt(after)}) is below the ${ctx.money.fmt(fee)} label fee, a fee shortfall that cannot be charged; no partial payout.` };
+  const net = Math.max(0, after - fee);
   return { gross, after, fee, net, missing, a };
 }
 
@@ -229,7 +231,7 @@ async function processTicket(ctx, ticketId, hintOrder) {
   }
   if (t !== ticketId) {
     const prevDone = ctx.state.get(`done:${t}`);
-    if (prevDone) return { status: 'handled', summary: `R16: merged into ${t}; ${prevDone}` };
+    if (prevDone) return { status: 'handled', summary: `R14: merged into ${t}; ${prevDone}` };
   }
   const ticket = res?.ticket || {};
   const text = res?.text || ticket.text || '';
@@ -255,41 +257,43 @@ async function processTicket(ctx, ticketId, hintOrder) {
       ? 'We found more than one order for your details. Please send the order number of the one you want to return so we can continue.'
       : 'We could not find your order. Please send your order number (or the email used on the order) so we can look at your return.';
     await say(ctx, t, 'ask-id', ['R9'], body, flags.length && 'with_person' || 'waiting_on_customer');
-    if (flags.length) await ctx.effect('helpdesk_note', { ticket_id: t, text: `R9, R11, R19: identification missing; staff triage needed: ${flags.join(', ')}.` }, { key: `note:${t}:triage` });
-    return { status: 'handled', summary: `R9: asked for identification${flags.length ? '; R11/R19 concern flagged to staff' : ''}.` };
+    if (flags.length) await ctx.effect('helpdesk_note', { ticket_id: t, text: `R9, R11, R11: identification missing; staff triage needed: ${flags.join(', ')}.` }, { key: `note:${t}:triage` });
+    return { status: 'handled', summary: `R9: asked for identification${flags.length ? '; R11/R11 concern flagged to staff' : ''}.` };
   }
   const order = idr.order, orderId = idr.id;
+  const pm = pick(order, 'mode', 'payment_mode', 'environment');
+  if (pm && String(pm).toLowerCase() !== String(P.payment_mode)) return fin({ ...(await handoff(ctx, t, ['R13', 'R11'], `Payment environment ${pm} is not ${P.payment_mode}; nothing processed.`, { stage: 'paymode' })), final: true });
 
   // R11 handoffs
   const reasons = [...flags.filter(f => !f.startsWith('chargeback')).map(f => f)];
   if (pick(order, 'dispute_open', 'disputed')) reasons.push('open payment dispute');
   let count = 0;
   if (customer) {
-    const r = await ctx.call('helpdesk_customer_returns', { customer: String(customer), days: P.repeat_return_lookback });
+    const r = await ctx.call('helpdesk_customer_returns', { customer: String(customer), days: P.return_history_days });
     count = r?.count ?? (r?.returns || []).length;
-    if (count > P.repeat_return_handoff_threshold) reasons.push(`${count} returns in the last ${P.repeat_return_lookback} days`);
+    if (count > P.return_history_handoff_threshold) reasons.push(`${count} returns in the last ${P.return_history_days} days`);
   }
   if (flags.includes('chargeback threat') && !pick(order, 'dispute_open', 'disputed')) reasons.push('chargeback threat without an open dispute');
-  if (reasons.length) return fin({ ...(await handoff(ctx, t, ['R11', 'R19'], `Staff ownership needed: ${reasons.join('; ')}.`, { stage: 'r11', facts: `Order ${orderId}.` })), final: true });
+  if (reasons.length) return fin({ ...(await handoff(ctx, t, ['R11', 'R11'], `Staff ownership needed: ${reasons.join('; ')}.`, { stage: 'r11', facts: `Order ${orderId}.` })), final: true });
 
   // line
   let line = pickLine(ctx, order, rd.item_hint, text);
   const multi = mentionedLines(order, text);
   if (multi.length >= 2) line = multi[0];
   else if (!line) {
-    await say(ctx, t, 'ask-line', ['R13', 'R9'], 'Which item from the order would you like to return? Please tell us its name or SKU.', 'waiting_on_customer');
-    return { status: 'handled', summary: 'R9, R13: asked which item line to return.' };
+    await say(ctx, t, 'ask-line', ['R15', 'R9'], 'Which item from the order would you like to return? Please tell us its name or SKU.', 'waiting_on_customer');
+    return { status: 'handled', summary: 'R9, R15: asked which item line to return.' };
   }
   const lineId = pick(line, 'line_id', 'id');
   const delivered = pick(order, 'delivered_on', 'delivery_date', 'delivered_at', 'delivered');
-  if (!delivered) return fin({ ...(await handoff(ctx, t, ['R1', 'R13', 'R19'], 'No verified delivery date on the order.', { stage: 'nodate' })), final: true });
+  if (!delivered) return fin({ ...(await handoff(ctx, t, ['R1', 'R15', 'R11'], 'No verified delivery date on the order.', { stage: 'nodate' })), final: true });
   const today = ctx.dates.isoDate(ctx.now);
   const days = ctx.dates.daysBetween(delivered, ctx.now);
   const dIso = ctx.dates.isoDate(delivered);
   // R1/R2: the holiday window applies to holiday-range deliveries on or after the effective date
-  const holiday = today >= P.holiday_policy_effective_date && dIso >= P.holiday_delivery_first_date && dIso <= P.holiday_delivery_last_date;
-  const lastFull = holiday ? P.holiday_return_last_day : P.standard_return_last_day;
-  const cover = new Date(dIso + 'T00:00:00Z'); cover.setUTCFullYear(cover.getUTCFullYear() + P.defect_coverage_window);
+  const holiday = false;
+  const lastFull = P.refund_window_end_day;
+  const cover = new Date(dIso + 'T00:00:00Z'); cover.setUTCFullYear(cover.getUTCFullYear() + P.defect_coverage_years);
   const coverIso = cover.toISOString().slice(0, 10);
   const incident = /^\d{4}-\d\d-\d\d$/.test(rd.incident_date || '') && rd.incident_date <= today ? rd.incident_date : today;
   const inDefectWindow = today <= coverIso && incident <= coverIso;
@@ -301,7 +305,7 @@ async function processTicket(ctx, ticketId, hintOrder) {
   const missing = !!rd.missing_parts;
 
   const decline = async (rs, why) => {
-    const all = [...rs, 'R18'];
+    const all = [...rs, 'R15'];
     await ctx.effect('helpdesk_note', { ticket_id: t, text: `${all.join(', ')} (policy v${P.returns_policy_version}, updated ${P.returns_policy_updated_on}): declined, no payout. Delivered ${dIso}, day ${days}. ${why}` }, { key: `note:${t}:decline` });
     await say(ctx, t, 'decline', rs, `Sorry, we can't accept this return: ${why}`, 'solved');
     return fin({ status: 'handled', final: true, summary: `${all.join(', ')}: declined with no payout (policy v${P.returns_policy_version}). ${why}` });
@@ -310,40 +314,40 @@ async function processTicket(ctx, ticketId, hintOrder) {
 
   let mode; // 'refund' | 'credit' | 'exchange' | 'replacement'
   if (defect) {
-    if (!inDefectWindow) return hand(['R3', 'R13', 'R19'], `Defect claim outside the ${P.defect_coverage_window}-year window or coverage boundary unclear (delivered ${dIso}, reported ${today}, failure ${incident}).`, 'defectlate');
-    if (!offer && !rd.defect_clear) return hand(['R3', 'R13', 'R19'], 'Defect evidence is inconclusive.', 'defectevidence');
-    if (gift || missing) return hand(['R3', missing ? 'R7' : 'R8', 'R14', 'R19'], 'Defect remedy interacts with gift/incomplete-item clauses.', 'defectmix');
+    if (!inDefectWindow) return hand(['R3', 'R15', 'R11'], `Defect claim outside the ${P.defect_coverage_years}-year window or coverage boundary unclear (delivered ${dIso}, reported ${today}, failure ${incident}).`, 'defectlate');
+    if (!offer && !rd.defect_clear) return hand(['R3', 'R15', 'R11'], 'Defect evidence is inconclusive.', 'defectevidence');
+    if (gift || missing) return hand(['R3', missing ? 'R7' : 'R8', 'R5', 'R11'], 'Defect remedy interacts with gift/incomplete-item clauses.', 'defectmix');
   } else {
     if (finalSale) return decline(['R4'], 'this is a final-sale item.');
-    if (days < 0) return hand(['R1', 'R13', 'R19'], 'Delivery date is after today.', 'future');
-    if (days > P.late_return_last_day) return decline(['R2'], `it is past the ${P.late_return_last_day}-day return period.`);
+    if (days < 0) return hand(['R1', 'R15', 'R11'], 'Delivery date is after today.', 'future');
+    if (days > P.late_return_end_day) return decline(['R2'], `it is past the ${P.late_return_end_day}-day return period.`);
     if (rd.condition === 'used') return decline(['R1', 'R2'], 'only unused items in original condition can be returned.');
     if (rd.condition !== 'unused') {
-      await say(ctx, t, 'ask-condition', ['R13'], 'Is the item unused and in its original condition? Please let us know.', 'waiting_on_customer');
-      return { status: 'handled', summary: 'R13: asked about item condition.' };
+      await say(ctx, t, 'ask-condition', ['R15'], 'Is the item unused and in its original condition? Please let us know.', 'waiting_on_customer');
+      return { status: 'handled', summary: 'R15: asked about item condition.' };
     }
   }
 
   if (multi.length >= 2) {
-    if (defect || gift && false) return hand(['R3', 'R15', 'R19'], 'Several items with a defect claim need staff.', 'multidefect');
+    if (defect || gift && false) return hand(['R3', 'R10', 'R11'], 'Several items with a defect claim need staff.', 'multidefect');
     const mm = days <= lastFull ? (gift ? 'credit' : rd.remedy === 'credit' ? 'credit' : rd.remedy === 'refund' ? 'refund' : null) : (rd.remedy === 'credit' ? 'credit' : null);
-    if (!mm) { await say(ctx, t, 'ask-remedy', ['R1', 'R2', 'R13'], days <= lastFull ? 'You can have a full refund or store credit for these items. Which would you like?' : `Your return is past ${lastFull} days, so we can offer store credit (no cash refund). Would you like store credit?`, 'waiting_on_customer'); return { status: 'handled', summary: 'R1, R2, R13: asked for remedy choice for several items.' }; }
+    if (!mm) { await say(ctx, t, 'ask-remedy', ['R1', 'R2', 'R15'], days <= lastFull ? 'You can have a full refund or store credit for these items. Which would you like?' : `Your return is past ${lastFull} days, so we can offer store credit (no cash refund). Would you like store credit?`, 'waiting_on_customer'); return { status: 'handled', summary: 'R1, R2, R15: asked for remedy choice for several items.' }; }
     return processMulti(ctx, { t, order, orderId, multi, mode: mm, late: days > lastFull, missing, rd, text, hand, fin, holiday, customer, days, lastFull });
   }
 
   const shipLine = (order.lines || []).find(l => String(pick(l, 'line_id', 'id')).toUpperCase() === 'SHIP');
   const shipPaid = shipLine ? cents(ctx, pick(shipLine, 'paid', 'paid_cents')) : 0;
-  if (merchantFault && shipPaid > 0) return hand(['R5', 'R14', 'R19'], `Shipping reimbursement of ${ctx.money.fmt(shipPaid)} cannot be executed safely.`, 'ship');
+  if (merchantFault && shipPaid > 0) return hand(['R5', 'R5', 'R11'], `Shipping reimbursement of ${ctx.money.fmt(shipPaid)} cannot be executed safely.`, 'ship');
 
-  // allocation and payout plan (R6, R7, R12, R5, R14); an early answer is returned in out
+  // allocation and payout plan (R6, R7, R12, R5, R5); an early answer is returned in out
   const buildPlan = async () => {
     const a = allocate(ctx, line, rd, text);
     if (a.ask) {
-      await say(ctx, t, 'ask-part', ['R12', 'R13'], 'Your order contains a kit. Which part of the kit are you returning (name or SKU), or the whole kit?', 'waiting_on_customer');
-      return { out: { status: 'handled', summary: 'R12, R13: asked which kit part is returned.' } };
+      await say(ctx, t, 'ask-part', ['R12', 'R15'], 'Your order contains a kit. Which part of the kit are you returning (name or SKU), or the whole kit?', 'waiting_on_customer');
+      return { out: { status: 'handled', summary: 'R12, R15: asked which kit part is returned.' } };
     }
     const pl = planFor(ctx, { line, a, missing, merchantFault });
-    if (pl.handoff) return { out: await hand([...pl.handoff.split(':')[0].split(', '), 'R19'], pl.handoff, 'calc') };
+    if (pl.handoff) return { out: await hand([...pl.handoff.split(':')[0].split(', '), 'R11'], pl.handoff, 'calc') };
     return { a, pl };
   };
 
@@ -352,9 +356,9 @@ async function processTicket(ctx, ticketId, hintOrder) {
     if (!offer && acceptsNow) {
       mode = 'replacement';
     } else if (!offer) {
-      await say(ctx, t, 'offer-replacement', ['R3', 'R18'], 'We cover defects found in normal use within a year of delivery. We can send you a same-item replacement. Would you like the replacement? If not, tell us and we will look at a refund of the item.', 'waiting_on_customer');
+      await say(ctx, t, 'offer-replacement', ['R3', 'R15'], 'We cover defects found in normal use within a year of delivery. We can send you a same-item replacement. Would you like the replacement? If not, tell us and we will look at a refund of the item.', 'waiting_on_customer');
       ctx.state.set(`offer:${t}`, { hash: hash(text), rd, at: today });
-      return { status: 'handled', summary: 'R3, R18: defect covered; replacement offered first; waiting on customer.' };
+      return { status: 'handled', summary: 'R3, R15: defect covered; replacement offered first; waiting on customer.' };
     }
     if (offer) {
       if (hash(text) === offer.hash || !['accepts_replacement', 'declines_replacement'].includes(cur.offer_response)) {
@@ -370,7 +374,7 @@ async function processTicket(ctx, ticketId, hintOrder) {
     if (built.out) return built.out;
     if (days <= lastFull) {
       mode = gift ? 'credit' : (rd.remedy === 'credit' ? 'credit' : rd.remedy === 'exchange' ? 'exchange' : (rd.remedy === 'refund' ? 'refund' : null));
-      if (!mode) { await say(ctx, t, 'ask-remedy', ['R1', 'R13'], 'You can have a full refund, store credit or an exchange. Which would you like?', 'waiting_on_customer'); return { status: 'handled', summary: 'R1, R13: asked for remedy choice.' }; }
+      if (!mode) { await say(ctx, t, 'ask-remedy', ['R1', 'R15'], 'You can have a full refund, store credit or an exchange. Which would you like?', 'waiting_on_customer'); return { status: 'handled', summary: 'R1, R15: asked for remedy choice.' }; }
     } else {
       mode = rd.remedy === 'exchange' ? 'exchange' : rd.remedy === 'credit' ? 'credit' : null;
       if (!mode) { await say(ctx, t, 'ask-late-remedy', ['R2'], `Your return is past ${lastFull} days, so we can offer store credit or an exchange (no cash refund). Which would you like?`, 'waiting_on_customer'); return { status: 'handled', summary: 'R2: offered credit or exchange; waiting on customer.' }; }
@@ -381,17 +385,17 @@ async function processTicket(ctx, ticketId, hintOrder) {
   const base = { order_id: orderId, line_id: lineId };
   const cl = defect ? 'R3' : days <= lastFull ? 'R1' : 'R2';
 
-  // R3: accepted replacement; out of stock falls back to the item refund (R20)
+  // R3: accepted replacement; out of stock falls back to the item refund (R14)
   if (mode === 'replacement') {
     try {
       await ctx.effect('payments_replacement', base, { key: `replacement:${orderId}:${lineId}` });
       await ctx.effect('payments_label', { ...base, free: true }, { key: `label:${orderId}:${lineId}` });
-      await say(ctx, t, 'done-replacement', ['R3', 'R5', 'R18'], 'We are sending a same-item replacement. Please send the defective item back with the free return label we created.', 'solved');
-      return fin({ status: 'handled', final: true, summary: 'R3, R5, R18: replacement sent, free label created.' });
+      await say(ctx, t, 'done-replacement', ['R3', 'R5', 'R15'], 'We are sending a same-item replacement. Please send the defective item back with the free return label we created.', 'solved');
+      return fin({ status: 'handled', final: true, summary: 'R3, R5, R15: replacement sent, free label created.' });
     } catch (e) {
       if (!/out_of_stock/.test(String(e?.message || e))) return payFail(ctx, t, e);
       mode = 'refund';
-      await ctx.effect('helpdesk_note', { ticket_id: t, text: `R3, R20: replacement out of stock; falling back to a full item refund, rechecking payout conditions.` }, { key: `note:${t}:oos` });
+      await ctx.effect('helpdesk_note', { ticket_id: t, text: `R3, R14: replacement out of stock; falling back to a full item refund, rechecking payout conditions.` }, { key: `note:${t}:oos` });
     }
   }
   if (defect) {
@@ -399,29 +403,28 @@ async function processTicket(ctx, ticketId, hintOrder) {
     if (built.out) return built.out;
   }
   const { a, pl } = built;
-  if (mode !== 'exchange' && pl.net <= 0) return hand(['R6', 'R14', 'R19'], 'Nothing is payable on this line after prior payouts and deductions.', 'zero');
-  if (mode === 'exchange' && (pl.fee || missing)) return hand(['R14', 'R19'], 'Exchange with a fee/deduction: collection cannot be executed safely.', 'exfee');
+  if (mode !== 'exchange' && pl.net <= 0) return hand(['R6', 'R5', 'R11'], 'Nothing is payable on this line after prior payouts and deductions.', 'zero');
+  if (mode === 'exchange' && (pl.fee || missing)) return hand(['R5', 'R11'], 'Exchange with a fee/deduction: collection cannot be executed safely.', 'exfee');
 
   // R2/R10: late-return store credit gets the bonus after the label fee, rounded down
   let bonus = 0;
   if (mode === 'credit' && !defect && days > lastFull) {
-    bonus = Math.floor(pl.net * P.late_credit_bonus / 100);
-    pl.net += bonus;
+
   }
-  const ruleIds = ['R6', cl, 'R5', ...(gift ? ['R8'] : []), ...(missing ? ['R7'] : []), ...(a.kit ? ['R12'] : []), 'R14', 'R13', 'R18'];
+  const ruleIds = ['R6', cl, 'R5', ...(gift ? ['R8'] : []), ...(missing ? ['R7'] : []), ...(a.kit ? ['R12'] : []), 'R5', 'R15', 'R15'];
   const partKey = a.part ? `:${a.part}` : '';
 
-  // R10/R15: approval for the largest applicable amount, before anything else moves
+  // R10/R10: approval for the largest applicable amount, before anything else moves
   let approvalId;
-  const top = Math.max(pl.gross, pl.after, pl.net); // pl.net already includes any R2 bonus
+  const top = Math.max(pl.gross, pl.after, pl.net); // the largest figure of the plan, so the limit is never slipped
   if (mode !== 'exchange' && top > P.approval_limit) {
     const planKey = `${orderId}:${lineId}${partKey}:${mode}:${pl.gross}:${pl.net}`;
     const stored = ctx.state.get(`apr:${planKey}`);
     const rec = stored && ctx.approvals.get(stored);
     const dec = rec && String(rec.decision || '').toLowerCase();
     if (stored && isApproved(dec)) approvalId = stored;
-    else if (stored && dec) return hand(['R10', 'R15', 'R19'], 'Approval was rejected; nothing issued and no other remedy substituted.', 'rejected');
-    else if (stored) return { status: 'deferred', summary: 'R10, R15: approval pending; funds on hold.' };
+    else if (stored && dec) return hand(['R10', 'R10', 'R11'], 'Approval was rejected; nothing issued and no other remedy substituted.', 'rejected');
+    else if (stored) return { status: 'deferred', summary: 'R10, R10: approval pending; funds on hold.' };
     else {
       const r = await requestApproval(ctx, {
         tool: 'teamchat_request_approval',
@@ -430,15 +433,15 @@ async function processTicket(ctx, ticketId, hintOrder) {
         subject: orderId, operation: `${mode}:${orderId}:${lineId}${partKey}`, amountCents: top,
         meta: { ticket_id: t, order_id: orderId, line_id: lineId, mode, gross: pl.gross, net: pl.net },
       });
-      if (!r.approvalId) return hand(['R10', 'R16', 'R19'], 'Approval request returned no approval id.', 'noappr');
+      if (!r.approvalId) return hand(['R10', 'R14', 'R11'], 'Approval request returned no approval id.', 'noappr');
       ctx.state.set(`apr:${planKey}`, r.approvalId);
-      const holdRules = [...new Set(['R10', 'R15', ...ruleIds])];
+      const holdRules = [...new Set(['R10', 'R10', ...ruleIds])];
       await say(ctx, t, 'hold', holdRules, `Your ${mode === 'credit' ? 'store credit' : 'refund'} of ${ctx.money.fmt(pl.net)} (item value ${ctx.money.fmt(pl.gross)}${pl.fee ? `, less the ${ctx.money.fmt(pl.fee)} return label fee` : ''}) needs a team approval first. Nothing has been issued yet; we'll update you.`, 'open');
       return { status: 'deferred', summary: `${holdRules.join(', ')}: ${ctx.money.fmt(top)} exceeds the limit; approval ${r.approvalId} requested in ${P.approval_channel}; funds on hold.` };
     }
   }
 
-  // R13: only an explicit "not sent yet" holds the payout; a free label goes out and the ticket waits
+  // R15: only an explicit "not sent yet" holds the payout; a free label goes out and the ticket waits
   if (rd.question_only && rd.item_sent_back !== 'sent') {
     const amt = mode === 'exchange' ? '' : ` If you return it, we would ${mode === 'credit' ? 'issue store credit of' : 'refund'} ${ctx.money.fmt(pl.net)}${mode === 'refund' ? ' to your original payment method' : ''}${pl.fee ? ` (item value less the ${ctx.money.fmt(pl.fee)} return label fee)` : ''}.`;
     await say(ctx, t, 'conditional', ruleIds, `Based on what you told us, this item looks eligible if it is unused and in original condition when it comes back to us.${amt} Nothing has been paid and no return has started. Tell us when you want to go ahead and we will set up your return.`, 'waiting_on_customer');
@@ -455,13 +458,13 @@ async function processTicket(ctx, ticketId, hintOrder) {
   const opt = key => ({ key, ...(approvalId ? { approvalId } : {}) });
   try {
     if (mode === 'exchange') {
-      if (!rd.exchange_sku) { await say(ctx, t, 'ask-sku', ['R2', 'R13'], 'Which item (name or SKU) would you like in exchange?', 'waiting_on_customer'); return { status: 'handled', summary: 'R2, R13: asked for exchange item.' }; }
+      if (!rd.exchange_sku) { await say(ctx, t, 'ask-sku', ['R2', 'R15'], 'Which item (name or SKU) would you like in exchange?', 'waiting_on_customer'); return { status: 'handled', summary: 'R2, R15: asked for exchange item.' }; }
       try {
         await ctx.effect('payments_exchange', { ...base, sku: rd.exchange_sku }, opt(`exchange:${orderId}:${lineId}`));
       } catch (e) {
         if (!/out_of_stock/.test(String(e?.message || e))) throw e;
-        await say(ctx, t, 'oos-exchange', ['R20', 'R2'], 'That item is out of stock. Please choose another item, or store credit instead.', 'waiting_on_customer');
-        return { status: 'handled', summary: 'R20: exchange out of stock; asked customer to choose alternative.' };
+        await say(ctx, t, 'oos-exchange', ['R14', 'R2'], 'That item is out of stock. Please choose another item, or store credit instead.', 'waiting_on_customer');
+        return { status: 'handled', summary: 'R14: exchange out of stock; asked customer to choose alternative.' };
       }
       await say(ctx, t, 'done-exchange', ruleIds, 'Your exchange is confirmed.', 'solved');
       return fin({ status: 'handled', final: true, summary: `${ruleIds.join(', ')}: exchange done.` });
@@ -484,7 +487,7 @@ async function processTicket(ctx, ticketId, hintOrder) {
 async function payFail(ctx, t, e) {
   const msg = String(e?.message || e);
   if (e?.attemptsExhausted || /exceeds_remaining|5\d\d|timeout/i.test(msg)) {
-    return handoff(ctx, t, ['R16', 'R20', 'R19'], `Payment outcome uncertain or refused (${msg.slice(0, 100)}); no further payout.`, { stage: 'payfail' });
+    return handoff(ctx, t, ['R14', 'R14', 'R11'], `Payment outcome uncertain or refused (${msg.slice(0, 100)}); no further payout.`, { stage: 'payfail' });
   }
   throw e;
 }
@@ -496,16 +499,16 @@ function mentionedLines(order, text) {
       || String(l.name || '').toLowerCase().split(/\W+/).some(w => w.length >= 4 && new RegExp(`\\b${w}s?\\b`).test(tx))));
 }
 
-// R10/R15: one return with several lines; one approval for the largest applicable amount.
+// R10/R10: one return with several lines; one approval for the largest applicable amount.
 async function processMulti(ctx, c) {
   const P = ctx.policy.parameters;
   const { t, order, orderId, multi, mode, late, hand, fin, holiday, rd } = c;
   const shipLine = (order.lines || []).find(l => String(pick(l, 'line_id', 'id')).toUpperCase() === 'SHIP');
-  if (shipLine && cents(ctx, pick(shipLine, 'paid', 'paid_cents')) > 0 && rd.reason && ['wrong_item', 'damaged'].includes(rd.reason)) return hand(['R5', 'R14', 'R19'], 'Shipping reimbursement cannot be executed safely.', 'ship');
-  if (c.missing) return hand(['R7', 'R14', 'R19'], 'Incomplete items across several lines need staff.', 'multimissing');
+  if (shipLine && cents(ctx, pick(shipLine, 'paid', 'paid_cents')) > 0 && rd.reason && ['wrong_item', 'damaged'].includes(rd.reason)) return hand(['R5', 'R5', 'R11'], 'Shipping reimbursement cannot be executed safely.', 'ship');
+  if (c.missing) return hand(['R7', 'R5', 'R11'], 'Incomplete items across several lines need staff.', 'multimissing');
   const items = [];
   for (const l of multi) {
-    if (Array.isArray(pick(l, 'kit_parts', 'parts')) && pick(l, 'kit_parts', 'parts').length) return hand(['R12', 'R13', 'R19'], 'Kit line among several items needs staff.', 'multikit');
+    if (Array.isArray(pick(l, 'kit_parts', 'parts')) && pick(l, 'kit_parts', 'parts').length) return hand(['R12', 'R15', 'R11'], 'Kit line among several items needs staff.', 'multikit');
     const paid = cents(ctx, pick(l, 'paid', 'paid_cents'));
     const refunded = cents(ctx, pick(l, 'refunded')), credited = cents(ctx, pick(l, 'credited', 'credit'));
     const remaining = l.remaining != null ? cents(ctx, l.remaining) : paid - refunded - credited;
@@ -513,14 +516,14 @@ async function processMulti(ctx, c) {
   }
   const gross = items.reduce((s, i) => s + i.gross, 0);
   const fee = P.return_label_fee;
-  if (items.some(i => i.gross <= 0)) return hand(['R6', 'R14', 'R19'], 'A line has nothing left to pay.', 'multizero');
-  if (items[0].gross < fee) return hand(['R14', 'R5', 'R19'], 'Fee shortfall; no partial payout.', 'multifee');
+  if (items.some(i => i.gross <= 0)) return hand(['R6', 'R5', 'R11'], 'A line has nothing left to pay.', 'multizero');
+  if (items[0].gross < fee) return hand(['R5', 'R5', 'R11'], 'Fee shortfall; no partial payout.', 'multifee');
   items.forEach((i, n) => { i.net = i.gross - (n === 0 ? fee : 0); i.bonus = 0; });
-  if (mode === 'credit' && late) items.forEach(i => { i.bonus = Math.floor(i.net * P.late_credit_bonus / 100); i.net += i.bonus; });
+  if (mode === 'credit' && late) items.forEach(i => {  });
   const net = items.reduce((s, i) => s + i.net, 0);
   const top = Math.max(gross, net, ...items.map(i => i.gross), ...items.map(i => i.net));
   const cl = late ? 'R2' : 'R1';
-  const ruleIds = ['R6', cl, 'R5', 'R14', 'R13', 'R15', 'R18'];
+  const ruleIds = ['R6', cl, 'R5', 'R5', 'R15', 'R10', 'R15'];
   const planKey = `${orderId}:multi:${mode}:${items.map(i => `${i.lineId}=${i.gross}/${i.net}`).join(',')}`;
   let approvalId;
   if (top > P.approval_limit) {
@@ -528,8 +531,8 @@ async function processMulti(ctx, c) {
     const rec = stored && ctx.approvals.get(stored);
     const dec = rec && String(rec.decision || '').toLowerCase();
     if (stored && isApproved(dec)) approvalId = stored;
-    else if (stored && dec) return hand(['R10', 'R15', 'R19'], 'Approval was rejected; nothing issued and no other remedy substituted.', 'rejected');
-    else if (stored) return { status: 'deferred', summary: 'R10, R15: approval pending; funds on hold.' };
+    else if (stored && dec) return hand(['R10', 'R10', 'R11'], 'Approval was rejected; nothing issued and no other remedy substituted.', 'rejected');
+    else if (stored) return { status: 'deferred', summary: 'R10, R10: approval pending; funds on hold.' };
     else {
       const per = items.map(i => `${i.lineId} ${ctx.money.fmt(i.net)}`).join(', ');
       const r = await requestApproval(ctx, {
@@ -538,10 +541,10 @@ async function processMulti(ctx, c) {
         key: `approval:${planKey}`, subject: orderId, operation: `${mode}:${orderId}:multi`, amountCents: top,
         meta: { ticket_id: t, order_id: orderId, mode, gross, net },
       });
-      if (!r.approvalId) return hand(['R10', 'R16', 'R19'], 'Approval request returned no approval id.', 'noappr');
+      if (!r.approvalId) return hand(['R10', 'R14', 'R11'], 'Approval request returned no approval id.', 'noappr');
       ctx.state.set(`apr:${planKey}`, r.approvalId);
       await say(ctx, t, 'hold', ['R10', ...ruleIds], `Your ${mode === 'credit' ? 'store credit' : 'refund'} for ${items.length} items (${per}; ${ctx.money.fmt(gross)} before the ${ctx.money.fmt(fee)} label fee, ${ctx.money.fmt(net)} net) needs a team approval first. Nothing has been issued yet; we'll update you.`, 'open');
-      return { status: 'deferred', summary: `R10, R15: ${ctx.money.fmt(top)} exceeds the limit; approval ${r.approvalId} requested; all funds on hold.` };
+      return { status: 'deferred', summary: `R10, R10: ${ctx.money.fmt(top)} exceeds the limit; approval ${r.approvalId} requested; all funds on hold.` };
     }
   }
   if (rd.item_sent_back !== 'sent') {

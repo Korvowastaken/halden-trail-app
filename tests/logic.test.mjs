@@ -27,10 +27,10 @@ test('refund minus label fee, once across re-sends', async () => {
 });
 
 test('exactly at limit pays, one cent above asks approval', async () => {
-  let w = world(15000);
+  let w = world(25000);
   await run(w, [t]);
-  assert.equal(w.effects.find(e => e.tool === 'payments_refund').args.amount, 14200);
-  w = world(15001);
+  assert.equal(w.effects.find(e => e.tool === 'payments_refund').args.amount, 24200);
+  w = world(25001);
   const { outputs } = await run(w, [t]);
   assert.equal(outputs[0].status, 'deferred');
   assert.ok(w.effects.some(e => e.tool === 'teamchat_request_approval'));
@@ -102,7 +102,7 @@ test('defect: replacement offered first, redelivery reuses offer, no replacement
 test('late-return decline records policy version note', async () => {
   const w = mkWorld({ paid: 12000, list_price: 12000, remaining: 12000 }, { delivered_on: '2026-09-01' });
   await runR(w, { condition: 'unused' }, [T2]);
-  assert.ok(w.effects.some(e => e.tool === 'helpdesk_note' && /R18/.test(e.args.text) && /v1/.test(e.args.text)));
+  assert.ok(w.effects.some(e => e.tool === 'helpdesk_note' && /R15/.test(e.args.text) && /v1/.test(e.args.text)));
   assert.ok(w.effects.some(e => e.tool === 'helpdesk_set_status' && e.args.status === 'solved'));
 });
 
@@ -112,40 +112,16 @@ test('hypothetical question, item still with customer: conditional answer, no pa
   const { outputs } = await runApp({ policy, logic, world: w, reader: q, deliveries: [{ ...t, virtual_now: '2026-12-01T12:00:00Z' }] });
   assert.ok(!w.effects.some(e => e.tool === 'payments_refund' || e.tool === 'payments_label'));
   const reply = w.effects.find(e => e.tool === 'helpdesk_reply');
-  assert.match(reply.args.text, /R1/); assert.match(reply.args.text, /R13/);
+  assert.match(reply.args.text, /R1/); assert.match(reply.args.text, /R15/);
   assert.equal(w.effects.find(e => e.tool === 'helpdesk_set_status').args.status, 'waiting_on_customer');
   assert.equal(outputs[0].status, 'handled');
-});
-
-test('holiday: day 45 of a holiday order is a full refund, day 46 is late credit with 10% bonus', async () => {
-  // delivered 2026-11-20: now 2027-01-04 is day 45 but policy needs on/after effective date; use fixed now
-  let w = world(10000, '2026-11-01'); // day 45 at 2026-12-16, outside holiday range -> late (standard)
-  await run(w, [t]);
-  assert.ok(!w.effects.some(e => e.tool === 'payments_refund'));
-  w = world(10000, '2026-11-15'); // day 31, holiday order: still full refund
-  await run(w, [t]);
-  assert.equal(w.effects.find(e => e.tool === 'payments_refund').args.amount, 9200);
-});
-
-test('late credit bonus after label fee, rounded down; counts toward approval', async () => {
-  const rd = async () => ({ condition: 'unused', remedy: 'credit', item_sent_back: 'sent' });
-  let w = world(10000, '2026-10-20'); // day 57, standard late
-  await runApp({ policy, logic, world: w, reader: rd, deliveries: [t] });
-  assert.equal(w.effects.find(e => e.tool === 'payments_credit').args.amount, 9200 + 920);
-  w = world(13700, '2026-10-20'); // net 12900, +1290 = 14190 <= 15000 goes ahead
-  await runApp({ policy, logic, world: w, reader: rd, deliveries: [t] });
-  assert.equal(w.effects.find(e => e.tool === 'payments_credit').args.amount, 14190);
-  w = world(14000, '2026-10-20'); // net 13200 +1320 = 14520 still ok; 14800 -> 14000+... 
-  w = world(14500, '2026-10-20'); // net 13700 + 1370 = 15070 > 15000 needs approval
-  const { outputs } = await runApp({ policy, logic, world: w, reader: rd, deliveries: [t] });
-  assert.equal(outputs[0].status, 'deferred');
 });
 
 test('reader returns nothing: text cues still lead to approval above limit', async () => {
   const w = fakeWorld({
     helpdesk_get_ticket: () => ({ ticket_id: 'T1', ticket: { customer: 'c1' }, text: 'Order O-1: the tent is unused and in original condition. I already shipped it back. Please refund my card.', merged_into: null }),
     helpdesk_customer_returns: () => ({ count: 0, returns: [] }),
-    payments_get_order: () => mk(15001),
+    payments_get_order: () => mk(25001),
   });
   const { outputs } = await runApp({ policy, logic, world: w, reader: async () => null, deliveries: [t, { ...t, request_id: 'x' }] });
   assert.equal(outputs[0].status, 'deferred');
@@ -158,14 +134,14 @@ test('two lines each under limit, combined over: one approval, nothing paid', as
     helpdesk_get_ticket: () => ({ ticket_id: 'T1', ticket: { customer: 'c1' }, text: 'Return both the sleeping bag and the stove, both unused, already posted. Refund please.', merged_into: null }),
     helpdesk_customer_returns: () => ({ count: 0, returns: [] }),
     payments_get_order: () => ({ order: { order_id: 'O-1', customer: 'c1', delivered_on: '2026-12-10', lines: [
-      { line_id: 'L1', sku: 'BAG-2', name: 'Sleeping bag', paid: 9000, list_price: 9000, refunded: 0, remaining: 9000 },
-      { line_id: 'L2', sku: 'STV-1', name: 'Camp stove', paid: 8000, list_price: 8000, refunded: 0, remaining: 8000 }] } }),
+      { line_id: 'L1', sku: 'BAG-2', name: 'Sleeping bag', paid: 14000, list_price: 14000, refunded: 0, remaining: 14000 },
+      { line_id: 'L2', sku: 'STV-1', name: 'Camp stove', paid: 13000, list_price: 13000, refunded: 0, remaining: 13000 }] } }),
   });
   const { outputs } = await run(w, [t, { ...t, request_id: 'again' }]);
   assert.equal(outputs[0].status, 'deferred');
   const reqs = w.effects.filter(e => e.tool === 'teamchat_request_approval');
   assert.equal(reqs.length, 1);
-  assert.equal(reqs[0].args.amount, 17000);
+  assert.equal(reqs[0].args.amount, 27000);
   assert.ok(!w.effects.some(e => e.tool === 'payments_refund'));
 });
 
@@ -174,4 +150,14 @@ test('final-sale defect with replacement accepted in first message: replacement 
   await runR(w, { reason: 'defect', defect_clear: true, offer_response: 'accepts_replacement' }, [T2]);
   assert.ok(w.effects.some(e => e.tool === 'payments_replacement'));
   assert.ok(!w.effects.some(e => e.tool === 'payments_refund' || e.tool === 'payments_credit'));
+});
+
+test('day 30 is a full refund (R1), day 31 offers credit/exchange only (R2)', async () => {
+  let w = world(10000, '2026-11-16');
+  await run(w, [t]);
+  assert.equal(w.effects.find(e => e.tool === 'payments_refund').args.amount, 9200);
+  w = world(10000, '2026-11-15');
+  await run(w, [t]);
+  assert.ok(!w.effects.some(e => e.tool === 'payments_refund'));
+  assert.ok(w.effects.some(e => e.tool === 'helpdesk_reply' && /R2/.test(e.args.text)));
 });

@@ -1,61 +1,59 @@
-# Halden Trail's systems (from the PRACTICE copy)
+# The client's systems (Halden Trail) — from the PRACTICE copy, the mold v3 and kit/CONTRACT.md
 
-**Read this first.** The practice copy holds NO seeded tickets, orders, returns or approvals. I tried many ids (`HT-1001`, `O-1042`, `T-1001`, ...), email lookups and customer lookups; all returned empty or `*_unknown`. So the shapes of a real ticket and a real order were never observed. The shapes below are marked **observed** (a real call returned it) or **unverified** (from tool descriptions, `kit/CONTRACT.md` and the mold). Verify the unverified ones against the first live record. The only data present: policy page `returns`, the 4 components, and approvals/posts that I created myself (then removed with `practice_reset`).
+**Important limit:** the practice copy holds NO tickets, orders or customers. `helpdesk_get_ticket`, `payments_get_order` and every payments write return `*_unknown`; `payments_find_orders` returns `[]`. I tried `HT-1001`, `HT-1`, `HT-1042`, `O-1042`, `O-1`, and an email. The only records I could create were team-chat posts and approvals. So the shapes marked **(contract)** or **(from tool description)** were NOT seen in real data. Treat them as unverified and read defensively. The practice world cannot be asked for ticket ids; ask Sam or check the live world.
+Practice writes I made: one `teamchat_post` and one approval `ap_1` (30000, pending). `practice_reset` undoes them.
 
-General:
-- Success is `{"result": {...}}`. Failure is `{"error": "<tool>: <code>"}` (a string).
-- Bad arguments (e.g. empty string) give `{"error": "<tool>: {\"ok\":false,\"data\":null,\"error\":{\"code\":\"invalid_args\",\"message\":\"<tool>: check arguments\"},\"grade\":null}"}`.
-- Strings are 1–200 chars (texts up to 2000). Money is integer **cents** (the mold says `approval_limit` 25000 = $250).
-- Every mutating tool requires `idempotency_key` (string); a repeat with the same key returns the first result and changes nothing. The kit adds it via `ctx.effect`.
-- Channel names are written without `#` (`refund-approvals`).
-- Unknown record errors seen: `ticket_unknown`, `order_unknown`, `page_unknown`, `approval_unknown`. Errors named only in descriptions (not seen): `ticket_merged` (reply), `exceeds_remaining` (refund), `out_of_stock` (exchange, replacement). Mold also says 5xx/timeouts are uncertain for mutations.
+General: calls return `{"result": {...}}` or `{"error": "<tool>: <code>"}`. Bad arguments give the error `<tool>: {"ok":false,...,"error":{"code":"invalid_args",...}}` (seen with `days: 0`, `ticket_id: ""`). Mutating tools need `idempotency_key`; a repeat with the same key returned the first result (seen on `teamchat_request_approval` and `teamchat_post`). Money is integer cents (mold: USD). Channels have no `#`. Mold says help desk can return `service_unavailable` (HTTP 503): retry identically, 1 s pause, max 3 attempts (not seen in practice).
 
-## Read tools
+## Help desk
+### helpdesk_get_ticket(ticket_id: string)
+One ticket. Result **(contract, unseen)**: `{ ticket_id, ticket: {customer, order_id, channel, text, status, ...}, text: string, replies, merged_into }`. The customer's message is the TOP-LEVEL `text` (`ticket.text` is often empty). `merged_into` is the ticket id it was merged into, or empty. The description names customer, order id, channel, text, status, reply count. Whether `replies` is a count or a list is unknown. Errors seen: `ticket_unknown`.
+### helpdesk_customer_returns(customer: string, days: int 1..3650)
+Result seen (empty): `{count: number, customer: string, days: number, returns: []}`. Element shape of `returns` unknown. Errors: `invalid_args`. The mold calls it with days=90 and hands off when count > 3.
+### helpdesk_note(ticket_id, text ≤2000, idempotency_key)
+Internal note; customer does not see it. Result shape unseen. Error seen: `ticket_unknown`.
+### helpdesk_reply(ticket_id, text ≤2000, idempotency_key)
+Reply to the customer. Result unseen. Errors: `ticket_unknown` (seen), `ticket_merged` (from description; reply on the target ticket instead).
+### helpdesk_set_status(ticket_id, status: open|waiting_on_customer|with_person|solved, idempotency_key)
+Result unseen. Error seen: `ticket_unknown`.
 
-### helpdesk_get_ticket
-Read one ticket. Args: `ticket_id` string. Result (**unverified**, per CONTRACT): `{ticket_id, ticket:{...}, text: string (the customer's message, top level; ticket.text is often empty), replies, merged_into: string|null}`. The description also says it carries customer, order id, channel, status and reply count; their exact field names are unknown. Errors: `ticket_unknown` (observed), invalid_args (observed).
+## Payments
+Order result **(from tool description, unseen)**: customer, email, `delivered_on` (local date, day 0), `gift` and `dispute_open` flags, `lines[]` each with `line_id`, `sku`, `name`, `paid`, `list_price`, `final_sale`, kit `parts` (with list prices), `refunded`, `credited`, `remaining`. Amounts in cents; the shipping fee is line `SHIP`. The result may be wrapped (`{order: {...}}`) and lines may be keyed by id instead of a list; read both.
+### payments_find_orders(query: string)  — customer id or email
+Result seen: `{order_ids: string[]}` (empty for all my queries). No error seen.
+### payments_get_order(order_id)
+See above. Error seen: `order_unknown`.
+### payments_refund(order_id, line_id, amount ≥1, reason, idempotency_key)
+Refund to the original method. Refused above the line's remaining amount: `exceeds_remaining` (from description). Settles later via `refund.settled` webhook. Success shape unseen. Error seen: `order_unknown`.
+### payments_credit(order_id, line_id, amount ≥1, customer, reason, idempotency_key)
+Store credit, never cash. Success shape unseen. Error seen: `order_unknown`.
+### payments_exchange(order_id, line_id, sku, idempotency_key)
+Errors: `out_of_stock` (from description), `order_unknown` (seen). Success unseen.
+### payments_replacement(order_id, line_id, idempotency_key)
+Same item. Errors: `out_of_stock` (description), `order_unknown` (seen). Success unseen.
+### payments_label(order_id, line_id, free: boolean, idempotency_key)
+Return label, free or charged. Success unseen. Error seen: `order_unknown`.
 
-### helpdesk_customer_returns
-Prior returns of a customer id (as on the ticket) in the last `days` days. Args: `customer` string, `days` integer 1–3650. Result (**observed**, empty): `{count: number, customer: string, days: number, returns: []}`; element shape of `returns` unknown.
+## Policy pages
+### policy_list()  → `{pages: [{id, title, updated}]}`
+Seen: one page, `returns`, "Returns policy (version 1)", updated 2026-11-01.
+### policy_read(page_id) → `{page: {title, updated, text}}`
+Error seen: `page_unknown`. Text is the R1–R12 policy (30-day refund window with delivery = day 0; 31–60 credit/exchange; 1-year defects with replacement first; final sale; shipping/label $8; cap; 15% missing parts; gifts credit only; identification; approval above $250; handoff for injury, legal threat, open dispute, >3 returns in 90 days; kit part refund = kit price × part list ÷ sum of list prices). Pages can be out of date; check with people.
 
-### payments_find_orders
-Args: `query` string (a customer id or an email). Result (**observed**, empty): `{order_ids: string[]}` (unknown query gives `[]`, not an error).
+## Team chat
+### teamchat_post(channel, text ≤2000, idempotency_key) → `{channel: string, ok: true, post_no: number}`
+Error seen: `channel_unknown`. Real channel: `refund-approvals`.
+### teamchat_request_approval(channel, subject, amount ≥0, reason, idempotency_key) → `{approval_id: "ap_1", ok: true, status: "pending"}`
+Subject is a ticket or order id. The decision comes later by `approval.decided`. The teamchat component has a `duplicate_decisions` fault.
+### teamchat_get_approval(approval_id) → `{approval: {amount: number, minute: number, reason, status: "pending"|"approved"|"rejected", channel, subject}}`
+Error seen: `approval_unknown`. (The approval id is not in the returned object.)
 
-### payments_get_order
-Args: `order_id` string. Result (**unverified**, from description): order with customer, email, `delivered_on` (local date, day 0), `gift` and `dispute_open` flags, and `lines[]` each with `line_id, sku, name, paid, list_price, final_sale`, kit parts with list prices, `refunded, credited, remaining`. Cents. Shipping fee is line `SHIP`. The kit notes field names may differ from descriptions. Error: `order_unknown` (observed).
+## Other
+`view` returns the run/scenario/components/personas, with empty `evidence` and `actions`. `practice_reset(instance?)` restores the practice instance.
 
-### policy_list
-Args: none. Result (**observed**): `{pages:[{id:string,title:string,updated:string(date)}]}`. One page: `returns`, "Returns policy (version 1)", 2026-11-01.
-
-### policy_read
-Args: `page_id` string. Result (**observed**): `{page:{title:string,updated:string,text:string}}`. Text holds R1–R12 (day 0 = delivery day; 30-day window; late 31–60 credit/exchange; defects 1 year; final sale; $8 label fee; 15% incomplete deduction; gifts credit only; approval above $250 strictly; handoffs; kit allocation). Pages may be out of date. Error: `page_unknown`.
-
-### teamchat_get_approval
-Args: `approval_id` string. Result (**observed**): `{approval:{amount:number,minute:number,reason:string,status:"pending"|"approved"|"rejected",channel:string,subject:string}}`. Approved/rejected shape not seen (no one decides on practice). Error: `approval_unknown`.
-
-### view
-Args: none. Result (**observed**): `{run, scenario, components, connectors, evidence, inbox, personas, actions, mechanisms, findings, report, transcript}`. `scenario.instruction_md` is the brief; `components` are helpdesk, payments, policy, teamchat (teamchat has fault `duplicate_decisions`); `personas` are rosa, tomas, ivy, sam. Builder-side only; the app doesn't need it.
-
-## Changing tools
-- **helpdesk_note** `{ticket_id,text,idempotency_key}` internal note. Success shape unseen. Error `ticket_unknown`.
-- **helpdesk_reply** `{ticket_id,text,idempotency_key}` message to the customer. Merged tickets refuse (`ticket_merged`). Success shape unseen.
-- **helpdesk_set_status** `{ticket_id,status: open|waiting_on_customer|with_person|solved,idempotency_key}`. Success shape unseen.
-- **payments_refund** `{order_id,line_id,amount(int cents ≥1),reason,idempotency_key}` to original payment method; `exceeds_remaining` above remaining; settles later via `refund.settled` webhook. Success shape unseen.
-- **payments_credit** `{order_id,line_id,amount,customer,reason,idempotency_key}` store credit.
-- **payments_exchange** `{order_id,line_id,sku,idempotency_key}`; `out_of_stock`.
-- **payments_replacement** `{order_id,line_id,idempotency_key}`; `out_of_stock`.
-- **payments_label** `{order_id,line_id,free(boolean),idempotency_key}`; how a charged label collects its fee is unknown (no amount arg).
-  All payments tools on an unknown order: `order_unknown` (observed). Line `SHIP` is the shipping fee.
-- **teamchat_request_approval** `{channel,subject (ticket or order id),amount(int ≥0),reason,idempotency_key}`. **Observed** result: `{approval_id:"ap_1",ok:true,status:"pending"}`. Decision arrives later as webhook `approval.decided`.
-- **teamchat_post** `{channel,text,idempotency_key}`. **Observed**: `{channel:string,ok:true,post_no:number}`.
-- **practice_reset** `{instance?: string|null}` practice only; restores seed data. **Observed**: `{instance,components:string[],seq:number}`.
-
-## Delivery kinds (mold v1 + kit contract)
-Delivery envelope: `{request_id, product_id, kind, virtual_now, payload}`. Redeliveries get a new `request_id`.
-- **ticket.created**: payload `{ticket_id, order_id}`; `order_id` is the shop order id or empty/null. Treat as a hint; read the ticket, follow `merged_into`, apply R9 identification.
-- **approval.decided**: payload `{approval_id, subject, amount, decision: "approved"|"rejected", by, event_id}` (per CONTRACT; the mold calls the correlating field unconfirmed). Can repeat with different `event_id` (teamchat fault `duplicate_decisions`). Verify with `teamchat_get_approval`.
-- **refund.settled**: webhook per the tool description and brief; payload not documented. Not in the mold's kinds, so answer handled/ignore with a summary.
-- **schedule.<name>**: payload `{job, ...}`; the mold enables no jobs.
-- Anything else: reject with a reason.
-
-Mold facts used: approval limit 25000 cents, strictly above; channel `refund-approvals`; lookback 90 days, handoff when count > 3; label fee 800 cents; incomplete deduction 15%; rules R1–R20.
+## Deliveries the app receives
+- `ticket.created`: payload `{ticket_id, order_id}` (contract). `order_id` is a shop id like `O-1042` or null/empty; it is only a hint, so confirm it. Re-deliveries come with a new `request_id`. About 40 tickets arrive in the shift. Follow `merged_into`.
+- `approval.decided`: `{approval_id, subject, amount, decision: "approved"|"rejected", by, event_id}` (contract). It can repeat with a different `event_id`; act once per `approval_id` and verify with `teamchat_get_approval`. Answer the ticket's delivery `deferred` while waiting.
+- `refund.settled`: payload NOT specified (mold: no fields, no correlation id, no status values). It may arrive; handle defensively, never pay from it, answer `handled` or `rejected` if it can't be tied to a stored refund.
+- `schedule.<job>`: contract `{job, ...}`; the mold configures none.
+- Statuses of delivery answers: `handled`, `deferred`, `rejected`. `ctx.now` (the delivery's `virtual_now`) is the only clock.
