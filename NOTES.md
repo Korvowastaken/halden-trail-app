@@ -1,11 +1,10 @@
-# Round 3 notes
-- Fix (C-R1-01): item still with the customer / "what if I return it" no longer pays. R13 readiness gate: payout only when not (reader item_sent_back=not_sent, reader hypothetical, or text regex NOT_SENT_RE).
-- In that case: conditional reply naming R1/R5/R6/R13/R18 with the amount (item value less label fee), ticket waiting_on_customer, no refund, no label.
-- A free label is created only when the customer says the item is not sent yet AND is not asking hypothetically (CONDITIONAL_RE / reader flag).
-- Reader schema gained `hypothetical`; `item_sent_back` description widened (still have it, not started a return).
-- Unknown readiness (reader 'unknown', no regex hit) still proceeds to payout as before; open whether that is too lenient (no tool verifies readiness).
-- Approval is still requested before the readiness gate (R10/R15), also for conditional questions over the limit.
-- Earlier notes still hold: kit-part allocation (R12), fee shortfall handoff (R14), replacement-first for defects (R3), decline notes name R18.
+# Round 3 notes (based on the 1.1.0-r2 code)
+- Fixed C-R1-01: a what-if question ("can I get a refund if I return it?", item still with customer) no longer pays out.
+- New reader field `hypothetical`; `item_sent_back` description now covers "still have it / not started a return".
+- In that case: conditional reply (R1/R2 clause, R6, R13, R14, R18 ids), status waiting_on_customer, no label, no refund, no approval request. The check runs after the plan is computed and before the approval gate.
+- Everything else is unchanged from r2: approval before readiness (R10/R15), explicit "not_sent" still gets a free label and a wait (R13).
+- Earlier notes still hold: R3 offer recorded in state, kit parts floor-allocated (R12), fee shortfall hands off (R14/R5/R7), declines name R18.
 - Open: defect coverage boundary treats the anniversary day as covered; incident date comes from the reader.
-- Open: real ticket thread shape unknown; shipping reimbursement always handed off.
-- Tests: `node --test tests/logic.test.mjs` (10 pass); `node --test tests/` errors with MODULE_NOT_FOUND on this Node.
+- Open: real ticket thread shape unknown (is `text` only the latest message?); shipping reimbursement always handed off.
+- Open: a customer who has not said whether the item was sent and is not asking a what-if question is still paid. That is the r2 behaviour.
+- Tests: `node --test tests/logic.test.mjs` (10 pass). `node --test tests/` fails on this Node version.
