@@ -1,11 +1,11 @@
-# Round 16 notes (mold v5, halden-order-1)
-- F-C-R12-02 (kit, wrong windscreen): the app asked instead of paying. Kit-part matching is sturdier now (allocate in app/logic.mjs).
-- Part words are deduped and match as suffixes ("screen" ~ "windscreen").
-- A tie between parts is broken by the "instead of / I ordered" clause, so a blue vs green windscreen still resolves.
-- "just/only the X" in the text beats a reader whole_kit=true, so one part is priced, not the whole kit.
-- Still ambiguous after all that => ask which part (R12, R16), as before.
-- Test: tests/round16.test.mjs (tied parts + whole_kit reader => floor(13499*4000/11000), free label).
-- Run tests as `node --test tests/*.test.mjs` (the `tests/` directory form fails to start here); 40 pass.
-- Open: I could not see the check's full kit_parts list, so the ask-part cause is inferred (tie / whole_kit), not confirmed.
+# Round 17 notes (mold v5, halden-order-1)
+- F-C-R12-02 (kit, wrong windscreen): the app still might ask which kit part instead of paying.
+- Added: when allocate() cannot pick a part, buildPlan makes a second ctx.read with the kit's own part list (enum of part SKUs, WHOLE_KIT, UNCLEAR) before asking the customer (R12, R16).
+- A wrong part is the part received/returned, not the one ordered (in the reader instructions).
+- Only if that read is also unsure does the app ask which part.
+- Earlier round-16 matching stays: suffix word match, "instead of/I ordered" tie-break, "just/only the X" beats whole_kit.
+- Test: tests/round16.test.mjs (second test: fallback read picks BURNER => floor(13499*6000/11000)).
+- Run tests as `node --test tests/*.test.mjs`; 41 pass.
+- Open: I never saw the check's full kit_parts list, so the cause of the ask is inferred, not confirmed.
 - Open: gift credit amount needs staff; shipping refund with credit/exchange or multi-line is handed off.
 - Open: approval compares total payout (item + shipping); refund.settled only acknowledged.
