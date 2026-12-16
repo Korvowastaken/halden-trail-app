@@ -8,7 +8,7 @@ import { openJournal, idemKey } from './journal.mjs';
 import * as money from './money.mjs';
 import * as dates from './dates.mjs';
 import { createReader } from './reader.mjs';
-import { tolerant } from './fields.mjs';
+import { tolerant, nounOf } from './fields.mjs';
 
 export class GuardError extends Error {}
 /** Thrown by ctx.effect when an action with an `attempts` budget has used it up (counted across deliveries). */
@@ -112,7 +112,7 @@ export function createRuntime({ productId, version, policy, logic, world, stateD
           if (id) q.apIns.run(String(id), opts.approvalRequest.subject ?? null, opts.approvalRequest.operation ?? tool,
             cents, opts.key, new Date().toISOString(), JSON.stringify(opts.approvalRequest.meta ?? {}));
         }
-        return tolerant(res);
+        return tolerant(res, nounOf(tool));
       } catch (e) {
         q.unclaim.run(opts.key);
         note('effect.failed', { tool, key: opts.key, error: String(e?.message || e).slice(0, 300) });
@@ -145,7 +145,7 @@ export function createRuntime({ productId, version, policy, logic, world, stateD
     return {
       productId, version, policy, delivery,
       now: new Date(delivery.virtual_now || Date.now()), virtualNow: delivery.virtual_now,
-      call: async (tool, args) => tolerant(await world.call(tool, args)),   // reads only; use effect() for anything that changes the world
+      call: async (tool, args) => tolerant(await world.call(tool, args), nounOf(tool)),   // reads only; use effect() for anything that changes the world
       effect, approvals, state, money: ctxMoney, dates,
       read: (opts) => read({ ...opts, requestId: rid }),
       lock: withLock,

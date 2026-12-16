@@ -1,35 +1,31 @@
 {
-  "mold_version": 2,
+  "mold_version": 3,
   "parameters": {
-    "spec_version": 2,
+    "specification_version": 1,
     "factory_contract_version": 1,
     "returns_policy_version": 1,
     "returns_policy_updated_on": "2026-11-01",
-    "weekly_request_volume": 400,
-    "routine_autoclose_target": 70,
-    "policy_violating_refund_target": 0,
+    "weekly_return_request_volume": 400,
+    "routine_ticket_automation_target": 70,
+    "policy_breaking_refund_target": 0,
     "delivery_day_index": 0,
-    "standard_return_last_day": 30,
-    "holiday_return_last_day": 45,
-    "holiday_delivery_first_date": "2026-11-15",
-    "holiday_delivery_last_date": "2026-12-31",
-    "holiday_policy_effective_date": "2026-12-16",
-    "late_return_first_day": 31,
-    "holiday_late_return_first_day": 46,
-    "late_return_last_day": 60,
-    "late_credit_bonus": 10,
-    "defect_coverage_window": 1,
+    "refund_window_end_day": 30,
+    "late_return_start_day": 31,
+    "late_return_end_day": 60,
+    "defect_coverage_years": 1,
     "return_label_fee": 800,
-    "incomplete_item_deduction": 15,
-    "approval_limit": 15000,
-    "approval_channel": "#refund-approvals",
-    "repeat_return_lookback": 90,
-    "repeat_return_handoff_threshold": 3,
-    "minimum_payout": 0,
-    "server_error_class": "5xx"
+    "missing_parts_deduction": 15,
+    "approval_limit": 25000,
+    "approval_channel": "refund-approvals",
+    "return_history_days": 90,
+    "return_history_handoff_threshold": 3,
+    "helpdesk_retry_status": 503,
+    "helpdesk_retry_delay_seconds": 1,
+    "helpdesk_max_attempts": 3,
+    "payment_mode": "test"
   },
   "guard": {
-    "approval_limit": 15000,
+    "approval_limit": 25000,
     "money_tools": {
       "payments_refund": "amount",
       "payments_credit": "amount"
@@ -37,14 +33,14 @@
   },
   "money_unit": "cents",
   "approval": {
-    "channel": "#refund-approvals",
-    "decision_kind": "approval.decided",
+    "limit": 25000,
     "inclusive_limit_needs_approval": false,
-    "limit": 15000,
-    "request_tool": "teamchat_request_approval"
+    "channel": "refund-approvals",
+    "request_tool": "teamchat_request_approval",
+    "decision_kind": "approval.decided"
   },
   "replies": {
-    "style": "Use plain, short replies. Name the applicable clause ID and explain the decision in everyday language. Ask for the specific missing detail or customer choice. Distinguish an offer, an approval hold, a submission and a confirmed outcome. When a holiday window or late-credit bonus applies, say so under R1 or R2. Source Q19 ivy and request.",
+    "style": "Plain and short. Name the relevant clause, state the outcome or the specific information needed, and describe pending refunds as pending until settlement is confirmed.",
     "sign_off": "Halden Trail Support",
     "cite_rules": true
   }

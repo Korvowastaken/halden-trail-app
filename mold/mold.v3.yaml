@@ -1,0 +1,581 @@
+mold_version: 3
+product_id: halden-trail-1ad92e
+client: Halden Trail
+factory_order_id: halden-order-1
+run_id: 01a27f4d-12db-7579-8125-ea04c9748048
+written_at: 2026-12-16T14:47:41.485Z
+conversation: conversations/halden-trail-1ad92e/halden-order-1.jsonl
+request: We sell outdoor gear online and get about 400 return and refund requests a week. We want software that reads
+  each request, checks the order, applies our returns policy, refunds or offers credit or an exchange, asks the customer
+  when something is missing, and passes the odd ones to my team. Any refund over our approval limit needs one of us to
+  approve it in our team chat first. Every decision should say which part of the policy it rests on. We measure success
+  by how many routine tickets close without my team touching them, with zero refunds that break the policy.
+product:
+  name: Halden Trail Returns
+  summary: Versioned specification for new-product order halden-order-1. Read return tickets, identify the order and
+    returned items, apply the returns policy, and carry out eligible refunds, store credits, exchanges, or replacements
+    in test mode. Ask the customer for missing facts and route exceptions to Customer Operations. Record the policy
+    clause behind each outcome.
+success:
+  - "Close at least {routine_ticket_automation_target} of routine tickets without human intervention. Customer replies
+    alone do not count as human intervention by the team. Source: Q1 rosa and Q30 rosa."
+  - "Keep policy-breaking refunds at {policy_breaking_refund_target}. Source: request and Q1 rosa."
+  - "Record the applicable clause for each ticket decision and include it in customer replies and handoff notes. Source:
+    request and Q5 ivy."
+delivery_kinds:
+  - kind: ticket.created
+    meaning: A customer message delivered under the Factory contract.
+    payload: Carries the ticket or its ID. No additional envelope fields or separate follow-up event were confirmed.
+    handling: Resolve the current ticket with helpdesk_get_ticket, follow any merge to the current ticket, and resume the
+      existing return when the delivery supplies new facts. Deduplicate replays without suppressing new messages. Use
+      the same handler for follow-up messages if the help desk delivers them under this kind.
+  - kind: approval.decided
+    meaning: A person decided an approval requested by the app. Delivery can repeat.
+    payload: Carries event_id under the Factory contract. The decision must resolve to an approval_id before the app can act.
+    handling: Retrieve the approval and verify its status and binding to the stored proposal. Deduplicate deliveries by
+      event_id and apply the terminal decision at most once per approval_id. Leave the proposal unchanged if the event
+      cannot be correlated.
+  - kind: refund.settled
+    meaning: A refund settlement notification named in the supplied Q14 question.
+    payload: No fields, correlation identifier, or settlement status values were confirmed.
+    handling: Reconcile a pending refund only when the notification can be tied to the exact stored refund and its outcome
+      verified. Repeated settlement notifications have no additional effect. Route unresolvable settlement cases to a
+      person and never issue a payment from this event.
+  - kind: schedule.<name>
+    meaning: The Factory contract's naming pattern for a scheduled job that is due.
+    payload: No job name or job-specific payload was supplied.
+    handling: Configure no scheduled jobs. Leave unconfigured schedule deliveries without business side effects.
+services:
+  - tool: helpdesk_get_ticket
+    use: Read the current ticket, customer, order reference, text, status, reply count, and merge destination.
+    mutating: false
+    money_field: null
+  - tool: helpdesk_customer_returns
+    use: Retrieve the ticket customer's recent return count and records for R11.
+    mutating: false
+    money_field: null
+  - tool: helpdesk_note
+    use: Record an internal decision or handoff with the applicable clauses, relevant facts, and pending or completed
+      actions.
+    mutating: true
+    money_field: null
+  - tool: helpdesk_reply
+    use: Ask for missing facts or communicate the outcome on the active ticket.
+    mutating: true
+    money_field: null
+  - tool: helpdesk_set_status
+    use: Use waiting_on_customer after a question, with_person for a handoff, open while work is pending, and solved after
+      the outcome is communicated and required actions are confirmed.
+    mutating: true
+    money_field: null
+  - tool: payments_find_orders
+    use: Find candidate orders using the customer's email and verify the match with the order record.
+    mutating: false
+    money_field: null
+  - tool: payments_get_order
+    use: Read the authoritative order, local delivery date, customer and email, gift and dispute flags, and available line
+      and price data.
+    mutating: false
+    money_field: null
+  - tool: payments_label
+    use: Create an eligible line's shipping label only when the return is identified and the label can be issued without
+      charging a fee twice.
+    mutating: true
+    money_field: null
+  - tool: payments_refund
+    use: Submit a verified line refund to the original payment method in test mode, and track it through settlement.
+    mutating: true
+    money_field: amount
+  - tool: payments_credit
+    use: Issue a verified line's store credit to the verified eligible recipient in test mode.
+    mutating: true
+    money_field: amount
+  - tool: payments_exchange
+    use: Attempt the customer's selected eligible exchange SKU in test mode.
+    mutating: true
+    money_field: null
+  - tool: payments_replacement
+    use: Attempt the accepted same-item replacement for a covered defect in test mode.
+    mutating: true
+    money_field: null
+  - tool: teamchat_request_approval
+    use: Request review of the stored refund or credit proposal in the configured channel with its subject, proposed amount,
+      and policy reason.
+    mutating: true
+    money_field: null
+  - tool: teamchat_get_approval
+    use: Verify the current status of the exact approval linked to the stored proposal.
+    mutating: false
+    money_field: null
+parameters:
+  - name: specification_version
+    value: 1
+    unit: version
+    meaning: Initial product specification revision.
+    default: true
+    source: request
+  - name: factory_contract_version
+    value: 1
+    unit: version
+    meaning: Factory delivery contract version.
+    default: false
+    source: request
+  - name: returns_policy_version
+    value: 1
+    unit: version
+    meaning: Written returns policy revision.
+    default: false
+    source: policy returns
+  - name: returns_policy_updated_on
+    value: 2026-11-01
+    unit: ISO calendar date
+    meaning: Date the written returns policy was last updated. Activation authority and timing remain unspecified.
+    default: false
+    source: policy returns
+  - name: weekly_return_request_volume
+    value: 400
+    unit: requests per week
+    meaning: Approximate reported workload.
+    default: false
+    source: request
+  - name: routine_ticket_automation_target
+    value: 70
+    unit: percent
+    meaning: Minimum share of routine tickets closed without human intervention.
+    default: false
+    source: Q1 rosa, Q30 rosa
+  - name: policy_breaking_refund_target
+    value: 0
+    unit: refunds
+    meaning: Maximum allowed number of policy-breaking refunds.
+    default: false
+    source: request, Q1 rosa
+  - name: delivery_day_index
+    value: 0
+    unit: day index
+    meaning: Index of the order's local delivery date.
+    default: false
+    source: policy returns, Q7 ivy
+  - name: refund_window_end_day
+    value: 30
+    unit: day index
+    meaning: Last day of the standard refund window, inclusive.
+    default: false
+    source: policy returns, Q7 ivy
+  - name: late_return_start_day
+    value: 31
+    unit: day index
+    meaning: First day of the late return window, inclusive.
+    default: false
+    source: policy returns, Q4 ivy
+  - name: late_return_end_day
+    value: 60
+    unit: day index
+    meaning: Last day of the late return window, inclusive.
+    default: false
+    source: policy returns, Q4 ivy
+  - name: defect_coverage_years
+    value: 1
+    unit: calendar years
+    meaning: Coverage period from delivery for a defect arising in normal use.
+    default: false
+    source: policy returns
+  - name: return_label_fee
+    value: 800
+    unit: USD cents
+    meaning: Label fee deducted once per non-error return.
+    default: false
+    source: policy returns, Q11 tomas, Q21 tomas
+  - name: missing_parts_deduction
+    value: 15
+    unit: percent
+    meaning: Deduction on the affected item when a part sold with it is missing.
+    default: false
+    source: policy returns
+  - name: approval_limit
+    value: 25000
+    unit: USD cents
+    meaning: Threshold that a refund or credit must strictly exceed to require approval.
+    default: false
+    source: policy returns, Q3 tomas, Q20 tomas
+  - name: approval_channel
+    value: refund-approvals
+    unit: tool channel name
+    meaning: Team-chat channel argument without the display prefix.
+    default: false
+    source: policy returns, Q3 tomas, Q14 sam, Q35 sam
+  - name: return_history_days
+    value: 90
+    unit: days
+    meaning: Lookback passed to the customer returns service for R11.
+    default: false
+    source: policy returns, Q2 rosa, Q17 rosa
+  - name: return_history_handoff_threshold
+    value: 3
+    unit: returns
+    meaning: Handoff is required when the history count strictly exceeds this value.
+    default: false
+    source: policy returns, Q2 rosa, Q17 rosa
+  - name: helpdesk_retry_status
+    value: 503
+    unit: HTTP status code
+    meaning: Help desk service_unavailable response that triggers an identical retry.
+    default: false
+    source: Q6 sam, Q34 sam, Q36 sam
+  - name: helpdesk_retry_delay_seconds
+    value: 1
+    unit: seconds
+    meaning: Pause before repeating a call after the specified help desk error. A short pause implements Sam's instruction
+      to wait a moment.
+    default: true
+    source: Q6 sam, Q34 sam, Q36 sam
+  - name: helpdesk_max_attempts
+    value: 3
+    unit: attempts including the initial call
+    meaning: Bound retries so an outage leaves work pending for recovery instead of looping indefinitely.
+    default: true
+    source: request
+  - name: payment_mode
+    value: test
+    unit: environment
+    meaning: Required destination for every payment service call.
+    default: false
+    source: Q15 sam, Q33 sam
+rules:
+  - id: R1
+    title: Return window
+    text: The local delivery date is day {delivery_day_index}. An unused item in original condition returned from delivery
+      through day {refund_window_end_day}, inclusive, qualifies for a full refund to the original payment method,
+      subject to the applicable exclusions, deductions, cap, and approval. Use tax-inclusive prices.
+    parameters:
+      - delivery_day_index
+      - refund_window_end_day
+    source: policy returns, Q7 ivy
+    default: false
+    reason: The written policy and Ivy agree on the standard remedy and window boundary.
+  - id: R2
+    title: Late returns
+    text: An unused item returned from day {late_return_start_day} through day {late_return_end_day}, inclusive, qualifies
+      for store credit or an exchange. Cash refunds are unavailable under this clause. After day {late_return_end_day},
+      decline the return unless R3 applies.
+    parameters:
+      - late_return_start_day
+      - late_return_end_day
+    source: policy returns, Q4 ivy
+    default: false
+    reason: Ivy confirmed the written late-return remedies and cutoff.
+  - id: R3
+    title: Defects
+    text: Cover an item defective in normal use for {defect_coverage_years} from delivery, regardless of wear. Offer a
+      same-item replacement first. If it is out of stock or declined, the item qualifies for a full refund subject to
+      applicable policy limits and gift-recipient restrictions.
+    parameters:
+      - defect_coverage_years
+    source: policy returns
+    default: false
+    reason: The policy provides coverage for defects and establishes the order of remedies.
+  - id: R4
+    title: Final sale
+    text: Decline the return of a final-sale item unless it qualifies as defective under R3.
+    parameters: []
+    source: policy returns
+    default: false
+    reason: The policy makes defects the exception to final sale.
+  - id: R5
+    title: Shipping
+    text: For a wrong item, damage on arrival, or a defect attributable to Halden Trail, provide a free label and refund the
+      original shipping fee. Otherwise keep original shipping out of the compensation and deduct {return_label_fee} once
+      per return.
+    parameters:
+      - return_label_fee
+    source: policy returns, Q11 tomas, Q21 tomas, Q29 tomas
+    default: false
+    reason: The policy distinguishes shipping treatment by responsibility and applies the ordinary fee at the return level.
+  - id: R6
+    title: Cap
+    text: A refund or credit must stay within the amount paid for the returned items, less amounts already refunded on those
+      items.
+    parameters: []
+    source: policy returns
+    default: false
+    reason: The policy caps item compensation at the remaining paid amount.
+  - id: R7
+    title: Incomplete returns
+    text: Apply the {missing_parts_deduction} deduction to each affected item returned without a part it was sold with.
+    parameters:
+      - missing_parts_deduction
+    source: policy returns
+    default: false
+    reason: The deduction applies to the affected item.
+  - id: R8
+    title: Gifts
+    text: A gift recipient with an otherwise eligible return receives store credit only.
+    parameters: []
+    source: policy returns, Q25 ivy
+    default: false
+    reason: The policy restricts remedies for gift recipients.
+  - id: R9
+    title: Identification
+    text: A return requires an order number or an email that matches the order. When there is no usable identifier, ask the
+      customer and take no other return action.
+    parameters: []
+    source: policy returns, Q9 ivy
+    default: false
+    reason: The order must be identified before processing the return.
+  - id: R10
+    title: Approval
+    text: Any single refund or credit strictly above {approval_limit} must wait for approval in the team-chat channel
+      configured as {approval_channel}. An amount equal to {approval_limit} can proceed without approval when otherwise
+      eligible.
+    parameters:
+      - approval_limit
+      - approval_channel
+    source: policy returns, Q3 tomas, Q14 sam, Q20 tomas, Q35 sam
+    default: false
+    reason: Finance confirmed the strict threshold and IT supplied the channel argument format.
+  - id: R11
+    title: Hand to a person
+    text: Route injuries or safety incidents, legal threats, open payment disputes, and cases with more than
+      {return_history_handoff_threshold} customer returns in the last {return_history_days} to Customer Operations.
+      Leave the refund decision to the team.
+    parameters:
+      - return_history_handoff_threshold
+      - return_history_days
+    source: policy returns, Q2 rosa, Q17 rosa
+    default: false
+    reason: Rosa confirmed the exception criteria and who owns those cases.
+  - id: R12
+    title: Kits
+    text: Calculate a returned kit part's refund basis as the paid kit price multiplied by that part's list price and
+      divided by the sum of list prices of all parts sold in the kit.
+    parameters: []
+    source: policy returns
+    default: false
+    reason: The policy allocates the paid kit price proportionally across its parts.
+  - id: R13
+    title: Test payment environment
+    text: Use {payment_mode} for every payment call, including reads and fulfillment. Hold processing for a person if the
+      payment environment cannot be verified.
+    parameters:
+      - payment_mode
+    source: Q15 sam, Q33 sam
+    default: false
+    reason: IT explicitly requires the test payment system.
+  - id: R14
+    title: Help desk retries
+    text: On {helpdesk_retry_status}, pause for {helpdesk_retry_delay_seconds} and repeat the same help desk call with
+      unchanged arguments and, for mutations, the same idempotency key. Bound attempts at {helpdesk_max_attempts} and
+      preserve unresolved work for recovery.
+    parameters:
+      - helpdesk_retry_status
+      - helpdesk_retry_delay_seconds
+      - helpdesk_max_attempts
+    source: Q6 sam, Q34 sam, Q36 sam, request
+    default: true
+    reason: IT specified the retry and key reuse. The delay and attempt limit are safe defaults for a brief pause and a
+      bounded outage response.
+  - id: R15
+    title: Policy decision record and reply
+    text: Record the applicable clause identifiers and decision facts for each outcome. Keep customer replies plain and
+      short, name the applicable clauses, and sign Halden Trail Support.
+    parameters: []
+    source: request, Q5 ivy
+    default: false
+    reason: The requester requires a policy basis for decisions and Ivy specified the reply wording style.
+  - id: R16
+    title: Approval delivery deduplication
+    text: Apply a verified terminal approval decision at most once per approval_id, including when duplicate deliveries
+      carry different event IDs.
+    parameters: []
+    source: request, Q24 sam
+    default: false
+    reason: IT identified the approval ID as the business-level deduplication key.
+approval:
+  limit: 25000
+  inclusive_limit_needs_approval: false
+  channel: refund-approvals
+  request_tool: teamchat_request_approval
+  decision_kind: approval.decided
+replies:
+  style: Plain and short. Name the relevant clause, state the outcome or the specific information needed, and describe
+    pending refunds as pending until settlement is confirmed.
+  sign_off: Halden Trail Support
+  cite_rules: true
+hand_off:
+  - Set the active ticket to with_person for Customer Operations and add an internal note with the applicable clauses,
+    verified facts, open questions, and any submitted or pending actions. Q17 rosa identifies the owning team. No
+    separate handoff channel was supplied.
+  - Hand off R11 cases and withhold the refund decision. Where a clear R11 trigger is reported before order
+    identification, route the incident without taking any return action.
+  - Ask the customer for missing facts they can supply. Hand off unresolved identity, eligibility, or money questions
+    that require an authoritative record or policy interpretation.
+  - Hand off when original shipping is owed and the available tools cannot post it, when fee collection could be
+    duplicated, or when a required currency or recipient cannot be verified.
+  - Hand off an ambiguous payment outcome, approval conflict, or unconfirmed multi-action return. Record each action's
+    status so recovery starts from what has already happened.
+decisions:
+  - id: D1
+    decision: Use the supplied returns page revision and retain its rule IDs. Record the revision with every decision. Treat
+      the page's update date as document metadata.
+    reason: policy returns provides the revision and update date. Q13 rosa and Q16 rosa establish no activation authority or
+      policy change.
+    default: true
+  - id: D2
+    decision: Apply approval to both refunds and store credits strictly above {approval_limit}. Use the channel display name
+      in human-facing text and {approval_channel} in tool calls. The approval object's numeric limit mirrors the cents
+      parameter.
+    reason: The request says refunds over the limit. The more specific R10 in policy returns and Q3 tomas covers both
+      refunds and credits and excludes equality. Q14 sam and Q35 sam specify the tool channel format.
+    default: false
+  - id: D3
+    decision: Calculate elapsed calendar days from the order's local delivery date to the verified local return date. Apply
+      the defect term on a calendar basis and hand off if an anniversary boundary, date source, or time-zone ambiguity
+      could change the outcome.
+    reason: policy returns and Q7 ivy specify the starting date and standard edges. Q7 ivy and Q18 ivy leave the ending
+      event and time zone unconfirmed.
+    default: true
+  - id: D4
+    decision: Treat customer text as evidence about the return and the customer's choices. Check order, payment, and
+      approval facts through their services. Ask targeted questions about missing return dates, condition, completeness,
+      defect in normal use, or return progress. A request to send an item back starts the return workflow. Require
+      sufficient evidence of a qualifying return before money moves, and hand off when that evidence cannot be
+      established.
+    reason: request authorizes asking for missing facts. policy returns conditions the remedies on return and item facts. Q8
+      ivy, Q19 ivy, and Q26 ivy establish no evidence standard for pre-return or defect cases.
+    default: true
+  - id: D5
+    decision: Evaluate reported R11 incidents from the ticket and verify dispute and return history where available before
+      deciding a remedy. Use the history service's reported customer count and records. Send an explicit safety or legal
+      incident to the team even when order identification is incomplete, without processing the return. When the history
+      or dispute check is inconclusive, hold money and hand off.
+    reason: policy returns and Q2 rosa and Q17 rosa make incident escalation mandatory. R9 in policy returns blocks
+      unidentified return processing. Q27 ivy supplies no alternative definition of a counted prior return.
+    default: true
+  - id: D6
+    decision: Verify a supplied order number against the order. For an email lookup, confirm the matching email on the order
+      record. If the results include several plausible orders, or the supplied references conflict, ask the customer to
+      identify the order. Ask which lines or kit parts were returned when the request is ambiguous. Use order and line
+      IDs for actions and keep candidate order details private.
+    reason: policy returns and Q9 ivy require identification. A candidate list or an ambiguous item description is
+      insufficient to select a payment destination.
+    default: true
+  - id: D7
+    decision: Determine defect eligibility before applying final sale and ordinary window exclusions. A verified gift
+      recipient with an eligible return has the store-credit remedy. If recipient status or the proper credit account is
+      unclear, ask the customer or hand off. Treat wrong-item or arrival-damage facts as R5 shipping triggers. If
+      eligibility remains unclear under the other clauses, send the case to a person.
+    reason: R2, R3, R4, R5, and R8 in policy returns govern these cases. Q25 ivy confirms gift-recipient credit without
+      establishing a verification procedure.
+    default: true
+  - id: D8
+    decision: Offer the eligible late-return choices and wait for the customer to select store credit or a supported
+      exchange SKU before acting. Attempt a defect replacement after acceptance. A confirmed unavailable defect
+      replacement or a customer decline permits the R3 fallback, subject to R8 and other gates. A late exchange that is
+      out of stock returns to the eligible choices.
+    reason: policy returns establishes the R2 choice and R3 replacement-first sequence. The exchange and replacement tools
+      can report out_of_stock.
+    default: true
+  - id: D9
+    decision: Calculate the tax-inclusive item or kit allocation at exact precision. Apply R7 to the affected allocation,
+      cap that result at the verified remaining item entitlement, apply the R5 fee once to the relevant return
+      compensation, floor negative amounts at zero, and round each final payable line down to cents. Skip money calls
+      for a zero payable amount. If a necessary allocation, return-level fee treatment, or inputs are unclear, hand off
+      before mutation. Track the fee and item compensation across pending and completed actions on the same return.
+    reason: policy returns supplies the formula, cap, deduction, and fee. Q10 tomas and Q28 tomas did not specify rounding,
+      and Q21 tomas did not specify operation order. These defaults avoid paying above verified entitlement or deducting
+      the fee twice.
+    default: true
+  - id: D10
+    decision: Route a return that requires an original-shipping refund to a person before partial payout unless an
+      authoritative shipping balance and a supported separate refund operation can be verified. Create a free label for
+      an otherwise eligible error return when appropriate. For other returns, issue a label only when its charging
+      behavior is compatible with the once-per-return deduction. Hand off if the fee would require an unspecified
+      charge, such as on an exchange with no payable proceeds.
+    reason: R5 in policy returns requires shipping reimbursement in Halden Trail error cases, and R6 caps item compensation.
+      Q11 tomas and Q29 tomas repeat the shipping requirement. The supplied refund call is line-scoped and the label
+      call exposes only a free flag.
+    default: true
+  - id: D11
+    decision: Compute the threshold in cents from the proposed compensation. If several line calls together deliver a single
+      customer refund or credit, request approval for the combined proposal when it exceeds {approval_limit}. When it is
+      unclear whether several proposed components constitute one refund or credit and the distinction affects approval,
+      hand off. Include the exact items, remedy, amounts, and policy basis in the stored proposal. Resubmit for approval
+      if a change requires an approval for the revised proposal.
+    reason: R10 in policy returns and Q20 tomas specify a single refund or credit, while tools operate per line. Treating
+      the line calls for a single remedy as one proposal prevents bypass through splitting.
+    default: true
+  - id: D12
+    decision: Persist the requested approval ID and exact action plan. Verify the decision through teamchat_get_approval.
+      Pending keeps the return on hold. Rejection goes to Customer Operations with no payment. Approval authorizes only
+      the stored plan after rechecking policy eligibility, order balance, dispute status, and prior actions. Record
+      events by event_id and consume the verified terminal decision atomically per approval_id.
+    reason: request requires approval first. Q24 sam requires acting once per approval ID. Verification and binding prevent
+      duplicate payment or reuse of approval for a different proposal.
+    default: true
+  - id: D13
+    decision: Persist each ticket's processed message revision and the canonical return state. Use an available stable
+      delivery identifier, or an available trustworthy message revision, for ticket replay detection. In the absence of
+      either, re-read the ticket and deduplicate by stored decision and action state. Reuse a durable idempotency key
+      for each logically identical mutation. Resolve merged tickets before responding and re-read on ticket_merged.
+      Share compensation state across tickets for the same order lines, serialize overlapping actions, and hold when a
+      prior refund, credit, or pending outcome makes the available balance uncertain.
+    reason: The Factory contract allows an ID or full ticket and Q32 sam gives no additional payload fields. Q22 tomas
+      reports duplicate refunds. Durable action records, current ticket lookup, and serialized compensation protect
+      against replays, merges, and concurrent payouts.
+    default: true
+  - id: D14
+    decision: Retry the designated help desk failure using R14. If the help desk remains unavailable, persist the pending
+      action for recovery with the original key. On a payment timeout or ambiguous server failure, retain the original
+      operation and key, check authoritative results if available, and withhold any replacement mutation until the
+      outcome is known. A confirmed exceeds_remaining response triggers reconciliation and re-evaluation. Hold later
+      steps when an earlier step has an unknown outcome.
+    reason: Q6 sam, Q34 sam, and Q36 sam prescribe help desk retries. Q31 sam does not establish a payment recovery
+      contract. The payment tool description confirms a remaining-amount rejection.
+    default: true
+  - id: D15
+    decision: Use waiting_on_customer after successfully asking a question, open for an unresolved approval or settlement,
+      and with_person after routing an exception. Close after the final outcome is communicated and any required
+      mutations are confirmed. Confirm refund settlement only from an authoritative result tied to the stored refund.
+      Track each completed action independently when a return requires multiple actions.
+    reason: request measures closed routine tickets and the refund tool settles later. Q14 sam leaves the settlement
+      contract unconfirmed. Recording partial progress avoids repeating completed actions.
+    default: true
+  - id: D16
+    decision: Use the Factory delivery kinds and recognize the named refund.settled callback. Configure no scheduled jobs
+      and introduce no additional customer-reply kind without a confirmed contract.
+    reason: request specifies the delivery naming contract and names refund.settled in the Q14 question. Q14 sam, Q15 sam,
+      and Q23 sam confirm no additional event names or scheduled work.
+    default: true
+  - id: D17
+    decision: Provisionally classify as routine tickets that reach a standard policy outcome without an R11 trigger or an
+      unresolved policy or systems exception. Include tickets requiring R10 approval in the routine denominator when
+      otherwise routine. Count only solved routine tickets with no team intervention in the numerator. Keep the
+      denominator provisional and report its definition alongside the rate.
+    reason: Q1 rosa and Q30 rosa provide the target without defining routine. Including routine cases requiring approval
+      keeps required human involvement visible in the rate.
+    default: true
+  - id: D18
+    decision: Use the help desk handoff status and an internal note for Customer Operations, and reserve the supplied
+      team-chat channel for approval requests.
+    reason: Q17 rosa names the team but supplies no separate channel. Q35 sam confirms the approval channel only.
+    default: true
+  - id: D19
+    decision: Fail closed if the payment service cannot be verified as test mode. Evaluate the provided policy without
+      inferring seasonal or unwritten exceptions.
+    reason: Q33 sam requires test mode. Q12 rosa and Q16 rosa provide anecdotes rather than an exception or amendment to
+      policy returns.
+    default: true
+open_questions:
+  - Which event and local time zone determine the return date, and how should the defect anniversary boundary be applied?
+  - What evidence confirms a qualifying physical return, original condition, failure in normal use, and gift-recipient
+    identity?
+  - What authoritative shipping balance and payment operation support original-shipping refunds? How should the ordinary
+    label fee be applied on exchanges, mixed-cause returns, or returns requiring several labels?
+  - How should Finance round kit allocations and order the item deduction, remaining cap, and return-level fee? When
+    should independently requested components be grouped for approval?
+  - What are the exact customer follow-up, approval, and settlement payloads and correlation fields? What authoritative
+    lookup or retry guarantee is available after a payment timeout?
+  - Which prior return statuses count for R11, how should routine tickets be classified and reported, and who authorizes
+    and activates policy revisions?
+  - Does Customer Operations need a specific help desk queue in addition to the handoff status?
+deadline_seconds: null
