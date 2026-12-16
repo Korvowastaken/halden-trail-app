@@ -1,11 +1,11 @@
-# Round 14 notes (mold v5, halden-order-1)
-- Orders shaped `{order:{...}, lines:[...]}` lost their lines (asked "which item" wrongly): orderOf now merges wrapped/bare and id-keyed lines.
-- Defects: "don't want another one / don't send another pouch" counts as declining the replacement, so the R3 refund goes ahead; ordinary-use failures are clear defects.
-- Gift recipient (ticket customer != buyer, gift flag): store credit offered citing R8; no label, no payout, waiting_on_customer, note says amount unestablished.
-- Free label is always created for a return (not skipped when the customer says it is already sent); same key on redelivery.
-- Kit: parts the customer says they keep ("keeping the daypack") are ignored when finding the returned part.
-- helpdesk_get_ticket read now goes through ctx.effect with attempts = helpdesk_attempt_limit (kit retries counted); exhausted => note + with_person, no reply.
-- Replies always cite R18; ask-for-fact replies cite R16 (was R15); late-remedy ask also cites R11; payouts cite R17.
-- Tests: tests/round14.test.mjs; two old tests updated for R16.
-- Open: gift credit amount is never established automatically (needs staff); shipping refund with credit/exchange or multi-line still handed off.
+# Round 16 notes (mold v5, halden-order-1)
+- F-C-R12-02 (kit, wrong windscreen): the app asked instead of paying. Kit-part matching is sturdier now (allocate in app/logic.mjs).
+- Part words are deduped and match as suffixes ("screen" ~ "windscreen").
+- A tie between parts is broken by the "instead of / I ordered" clause, so a blue vs green windscreen still resolves.
+- "just/only the X" in the text beats a reader whole_kit=true, so one part is priced, not the whole kit.
+- Still ambiguous after all that => ask which part (R12, R16), as before.
+- Test: tests/round16.test.mjs (tied parts + whole_kit reader => floor(13499*4000/11000), free label).
+- Run tests as `node --test tests/*.test.mjs` (the `tests/` directory form fails to start here); 40 pass.
+- Open: I could not see the check's full kit_parts list, so the ask-part cause is inferred (tie / whole_kit), not confirmed.
+- Open: gift credit amount needs staff; shipping refund with credit/exchange or multi-line is handed off.
 - Open: approval compares total payout (item + shipping); refund.settled only acknowledged.

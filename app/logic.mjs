@@ -237,19 +237,37 @@ function allocate(ctx, line, rd, text) {
   const has = (hay, p) => [p.sku, p.name].some(v => v && hay.includes(String(v).toLowerCase()));
   const hint = String(rd.returned_part || '').toLowerCase();
   // the part whose name words the text mentions most; a tie is not a match
-  const words = p => [p.sku, p.name].filter(Boolean).join(' ').toLowerCase().split(/[^a-z0-9]+/).filter(w => w.length >= 3);
-  const best = hay => {
-    const sc = parts.map(p => words(p).filter(w => new RegExp(`\\b${w}s?\\b`).test(hay)).length);
+  // distinct words of a part; a text word matches when it is the word (plural ok) or ends with it ("windscreen" ~ "screen")
+  const words = p => [...new Set([p.sku, p.name].filter(Boolean).join(' ').toLowerCase().split(/[^a-z0-9]+/).filter(w => w.length >= 3))];
+  const hit = (hay, w) => new RegExp(`\\b${w}s?\\b`).test(hay) || (w.length >= 5 && new RegExp(`${w}s?\\b`).test(hay));
+  const scores = hay => parts.map(p => words(p).filter(w => hit(hay, w)).length);
+  const uniqueTop = sc => {
     const top = Math.max(...sc);
     const at = sc.map((v, i) => (v === top ? i : -1)).filter(i => i >= 0);
     return top > 0 && at.length === 1 ? at[0] : -1;
+  };
+  // a tie: the words after "instead of / ordered" describe the part that should have come (wrong item)
+  const best = hay => {
+    const sc = scores(hay);
+    const u = uniqueTop(sc);
+    if (u >= 0) return u;
+    const top = Math.max(...sc);
+    if (top <= 0) return -1;
+    const tied = sc.map((v, i) => (v === top ? i : -1)).filter(i => i >= 0);
+    const m = hay.match(/(instead of|rather than|i ordered|i wanted|i bought)([^.?!]*)/);
+    if (!m) return -1;
+    const sc2 = tied.map(i => words(parts[i]).filter(w => hit(m[2], w)).length);
+    const t2 = Math.max(...sc2);
+    const w2 = tied.filter((_, k) => sc2[k] === t2);
+    return t2 > 0 && w2.length === 1 ? w2[0] : -1;
   };
   let idx = -1;
   if (hint) {
     const m = parts.map((p, i) => i).filter(i => has(hint, parts[i]) || [parts[i].sku, parts[i].name].some(v => v && String(v).toLowerCase().includes(hint)));
     if (m.length === 1) idx = m[0]; else idx = best(hint);
   }
-  if (idx < 0 && !rd.whole_kit) {
+  const only = /\b(just|only)\b/.test(String(text || '').toLowerCase());
+  if (idx < 0 && (!rd.whole_kit || only)) {
     // parts the customer says they keep are not the returned part
     const kept = String(text || '').toLowerCase().replace(/\b(keep|keeping|kept|not returning|not sending back|not return)\s+(the |my |our )?[\w-]+/g, ' ');
     const m = parts.map((p, i) => i).filter(i => has(kept, parts[i]));
