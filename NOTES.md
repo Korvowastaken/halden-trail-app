@@ -1,8 +1,9 @@
-# Round 10 notes (halden-order-1, mold v3)
-- R3: a customer who already declines the same-item replacement in the first message now goes straight to the refund fallback (no second offer). Merchant-fault shipping: no label fee, no hand-off when SHIP paid is 0. Replays are deduplicated by done-state and effect keys.
-- R3/R4: a final-sale item whose defect first arose after coverage is declined citing R3 and R4 (non-final-sale: R3, R2).
-- Text cues: "I dropped the stool off" is no longer read as misuse; "decline the same-item replacement" is now matched.
-- Tests added for both cases (19 pass).
-- Open: approval uses the net payout; confirm vs. gross.
+# Round 11 notes (halden-change-1, mold v4)
+- R1/R2: holiday cohort (local delivery 2026-11-15..2026-12-31) gets window end day 45; late credit starts the day after (46). Others 30/31. All from ctx.policy.parameters.
+- R2/D9: late store credit gets +10% after the label fee, rounded down, capped at the line's remaining entitlement (R6). Single and multi-line paths.
+- R10/D11: approval limit is now 15000; the approval amount includes the bonus.
+- Tests: old limit/window tests updated; 4 new holiday/bonus tests (23 pass).
+- Open: approval uses the net payout (incl. bonus); confirm vs. gross.
 - Open: shipping reimbursement above 0 is always handed off; approval revalidation reruns the whole flow.
-- Open: no 60/61 and 90/91 boundary tests; refund.settled only acknowledged.
+- Open: no 60/61 and 90/91 boundary tests for the holiday cohort; refund.settled only acknowledged.
+- Open: the holiday dates are matched by full date (2026 only), as the mold gives them.

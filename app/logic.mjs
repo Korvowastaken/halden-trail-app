@@ -324,8 +324,8 @@ async function processTicket(ctx, ticketId, hintOrder) {
   const days = ctx.dates.daysBetween(delivered, ctx.now);
   const dIso = ctx.dates.isoDate(delivered);
   // R1/R2: the holiday window applies to holiday-range deliveries on or after the effective date
-  const holiday = false;
-  const lastFull = P.refund_window_end_day;
+  const holiday = dIso >= ctx.dates.isoDate(P.holiday_delivery_start_date) && dIso <= ctx.dates.isoDate(P.holiday_delivery_end_date);
+  const lastFull = holiday ? P.holiday_refund_window_end_day : P.refund_window_end_day;
   const cover = new Date(dIso + 'T00:00:00Z'); cover.setUTCFullYear(cover.getUTCFullYear() + P.defect_coverage_years);
   const coverIso = cover.toISOString().slice(0, 10);
   const statedIncident = /^\d{4}-\d\d-\d\d$/.test(rd.incident_date || '') && rd.incident_date <= today ? rd.incident_date : null;
@@ -449,7 +449,9 @@ async function processTicket(ctx, ticketId, hintOrder) {
   // R2/R10: late-return store credit gets the bonus after the label fee, rounded down
   let bonus = 0;
   if (mode === 'credit' && !defect && days > lastFull) {
-
+    const before = pl.net;
+    pl.net = Math.min(before + Math.floor(before * P.late_return_credit_bonus / 100), pl.gross); // R6 cap
+    bonus = Math.max(0, pl.net - before);
   }
   const ruleIds = ['R6', cl, 'R5', ...(gift ? ['R8'] : []), ...(missing ? ['R7'] : []), ...(a.kit ? ['R12'] : []), 'R9', 'R11', 'R13', ...(pl.net > P.approval_limit ? ['R10'] : []), 'R15'];
   const partKey = a.part ? `:${a.part}` : '';
@@ -562,7 +564,10 @@ async function processMulti(ctx, c) {
   if (items.some(i => i.gross <= 0)) return hand(['R6', 'R5', 'R11'], 'A line has nothing left to pay.', 'multizero');
   if (items[0].gross < fee) return hand(['R5', 'R5', 'R11'], 'Fee shortfall; no partial payout.', 'multifee');
   items.forEach((i, n) => { i.net = i.gross - (n === 0 ? fee : 0); i.bonus = 0; });
-  if (mode === 'credit' && late) items.forEach(i => {  });
+  if (mode === 'credit' && late) items.forEach(i => {
+    i.bonus = Math.max(0, Math.min(i.net + Math.floor(i.net * P.late_return_credit_bonus / 100), i.gross) - i.net);
+    i.net += i.bonus;
+  });
   const net = items.reduce((s, i) => s + i.net, 0);
   const top = net; // R10: combined net payout of the one return
   const cl = late ? 'R2' : 'R1';

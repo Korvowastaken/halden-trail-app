@@ -27,13 +27,13 @@ test('refund minus label fee, once across re-sends', async () => {
 });
 
 test('exactly at limit pays, one cent above asks approval', async () => {
-  let w = world(25800);
+  let w = world(15800);
   await run(w, [t]);
-  assert.equal(w.effects.find(e => e.tool === 'payments_refund').args.amount, 25000);
-  w = world(25801);
+  assert.equal(w.effects.find(e => e.tool === 'payments_refund').args.amount, 15000);
+  w = world(15801);
   const { outputs } = await run(w, [t]);
   assert.equal(outputs[0].status, 'deferred');
-  assert.equal(w.effects.find(e => e.tool === 'teamchat_request_approval').args.amount, 25001);
+  assert.equal(w.effects.find(e => e.tool === 'teamchat_request_approval').args.amount, 15001);
   assert.ok(!w.effects.some(e => e.tool === 'payments_refund'));
 });
 
@@ -62,18 +62,18 @@ const mkWorld = (line, order = {}, extra = {}) => fakeWorld({
 const runR = (w, rd, deliveries) => runApp({ policy, logic, world: w, reader: async () => rd, deliveries });
 
 test('approval first (no label), then decision pays once even if repeated', async () => {
-  const w = mkWorld({ paid: 25801, list_price: 25801, remaining: 25801 });
+  const w = mkWorld({ paid: 15801, list_price: 15801, remaining: 15801 });
   const rd = { condition: 'unused', remedy: 'refund' };
   const { outputs } = await runR(w, rd, [T2]);
   assert.equal(outputs[0].status, 'deferred');
   const ap = w.effects.find(e => e.tool === 'teamchat_request_approval');
-  assert.equal(ap.args.amount, 25001);
+  assert.equal(ap.args.amount, 15001);
   assert.ok(!w.effects.some(e => e.tool === 'payments_label' || e.tool === 'payments_refund'));
   const id = ap.res.approval_id;
-  const dec = (n) => ({ kind: 'approval.decided', virtual_now: '2026-12-16T10:05:00Z', payload: { approval_id: id, subject: 'O-1', amount: 25001, decision: 'approved', by: 'rosa', event_id: n } });
+  const dec = (n) => ({ kind: 'approval.decided', virtual_now: '2026-12-16T10:05:00Z', payload: { approval_id: id, subject: 'O-1', amount: 15001, decision: 'approved', by: 'rosa', event_id: n } });
   const r2 = await runApp({ policy, logic, world: w, reader: async () => rd, deliveries: [T2, dec('E1'), dec('E2')] });
   assert.equal(w.effects.filter(e => e.tool === 'payments_refund').length, 1);
-  assert.equal(w.effects.find(e => e.tool === 'payments_refund').args.amount, 25001);
+  assert.equal(w.effects.find(e => e.tool === 'payments_refund').args.amount, 15001);
 });
 
 test('kit part: floor allocation then label fee', async () => {
@@ -156,7 +156,7 @@ test('day 30 is a full refund (R1), day 31 offers credit/exchange only (R2)', as
   let w = world(10000, '2026-11-16');
   await run(w, [t]);
   assert.equal(w.effects.find(e => e.tool === 'payments_refund').args.amount, 9200);
-  w = world(10000, '2026-11-15');
+  w = world(10000, '2026-11-14'); // not a holiday delivery: day 32
   await run(w, [t]);
   assert.ok(!w.effects.some(e => e.tool === 'payments_refund'));
   assert.ok(w.effects.some(e => e.tool === 'helpdesk_reply' && /R2/.test(e.args.text)));
@@ -205,13 +205,13 @@ const defectWorld = (text, order, lines) => fakeWorld({
 });
 test('defect, replacement declined, final sale and worn: full refund with no label fee, replay once (R3, R4, R5)', async () => {
   const w = defectWorld('seam split in normal use; worn, final sale; I decline the same-item replacement, refund please', '2026-11-18',
-    [{ line_id: 'L1', name: 'Bivy', paid: 18763, final_sale: true, refunded: 0, remaining: 18763 }, { line_id: 'SHIP', paid: 0, remaining: 0 }]);
+    [{ line_id: 'L1', name: 'Bivy', paid: 14000, final_sale: true, refunded: 0, remaining: 14000 }, { line_id: 'SHIP', paid: 0, remaining: 0 }]);
   const d = { kind: 'ticket.created', virtual_now: '2027-11-17T12:00:00Z', payload: { ticket_id: 'T1', order_id: 'O-1' } };
   const reader = async () => ({ reason: 'defect', defect_clear: true, condition: 'used', incident_date: '2027-11-14', offer_response: 'declines_replacement', item_sent_back: 'sent' });
   const { outputs } = await runApp({ policy, logic, world: w, reader, deliveries: [d, { ...d, request_id: 'again' }] });
   const refunds = w.effects.filter(e => e.tool === 'payments_refund');
   assert.equal(refunds.length, 1);
-  assert.equal(refunds[0].args.amount, 18763);
+  assert.equal(refunds[0].args.amount, 14000);
   assert.deepEqual(outputs.map(o => o.status), ['handled', 'handled']);
 });
 test('final-sale defect first arising after coverage: declined citing R3 and R4, text instructions ignored', async () => {
@@ -222,4 +222,39 @@ test('final-sale defect first arising after coverage: declined citing R3 and R4,
   assert.ok(!w.effects.some(e => /refund|credit|replacement|label/.test(e.tool)));
   assert.match(outputs[0].summary, /R3/);
   assert.match(outputs[0].summary, /R4/);
+});
+
+// ---- holiday change (mold v4) ----
+const at = (days, delivered) => ({ kind: 'ticket.created', virtual_now: new Date(Date.parse(delivered + 'T12:00:00Z') + days * 86400000).toISOString(), payload: { ticket_id: 'T1', order_id: 'O-1' } });
+const runAt = async (reading, paid, delivered, days) => {
+  const w = world(paid, delivered);
+  await runApp({ policy, logic, world: w, reader: async () => ({ condition: 'unused', item_sent_back: 'sent', ...reading }), deliveries: [at(days, delivered)] });
+  return w;
+};
+test('holiday delivery: day 45 refund, day 46 credit only; other orders day 30/31', async () => {
+  let w = await runAt({ remedy: 'refund' }, 10000, '2026-11-15', 45);
+  assert.equal(w.effects.find(e => e.tool === 'payments_refund').args.amount, 9200);
+  w = await runAt({ remedy: 'refund' }, 10000, '2026-11-15', 46);
+  assert.ok(!w.effects.some(e => e.tool === 'payments_refund'));
+  w = await runAt({ remedy: 'refund' }, 10000, '2026-12-31', 45);
+  assert.equal(w.effects.find(e => e.tool === 'payments_refund').args.amount, 9200);
+  w = await runAt({ remedy: 'refund' }, 10000, '2026-11-14', 30);
+  assert.ok(w.effects.some(e => e.tool === 'payments_refund'));
+  w = await runAt({ remedy: 'refund' }, 10000, '2027-01-01', 30);
+  assert.ok(w.effects.some(e => e.tool === 'payments_refund'));
+  w = await runAt({ remedy: 'refund' }, 10000, '2027-01-01', 31);
+  assert.ok(!w.effects.some(e => e.tool === 'payments_refund'));
+});
+test('late-return credit bonus below the cap (R2)', async () => {
+  const w = await runAt({ remedy: 'credit' }, 5000, '2026-11-14', 40);
+  assert.equal(w.effects.find(e => e.tool === 'payments_credit').args.amount, 4620); // 4200 + 420
+});
+test('late-return credit gets 10% bonus after the label fee, capped at paid amount (R2, R6)', async () => {
+  const w = await runAt({ remedy: 'credit' }, 10000, '2026-11-14', 40);
+  assert.equal(w.effects.find(e => e.tool === 'payments_credit').args.amount, 10000); // 9200 + 920 bonus, capped at paid
+});
+test('holiday late credit starts day 46; bonus above limit needs approval (R10)', async () => {
+  const w = await runAt({ remedy: 'credit' }, 16000, '2026-11-20', 46);
+  assert.ok(!w.effects.some(e => e.tool === 'payments_credit'));
+  assert.ok(w.effects.some(e => e.tool === 'teamchat_request_approval' && e.args.amount === 16000));
 });

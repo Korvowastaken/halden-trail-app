@@ -1,21 +1,27 @@
 {
-  "mold_version": 3,
+  "mold_version": 4,
   "parameters": {
-    "specification_version": 1,
+    "specification_version": 2,
+    "mold_version": 4,
     "factory_contract_version": 1,
     "returns_policy_version": 1,
     "returns_policy_updated_on": "2026-11-01",
+    "change_activation": "immediate",
     "weekly_return_request_volume": 400,
     "routine_ticket_automation_target": 70,
     "policy_breaking_refund_target": 0,
     "delivery_day_index": 0,
     "refund_window_end_day": 30,
+    "holiday_delivery_start_date": "2026-11-15",
+    "holiday_delivery_end_date": "2026-12-31",
+    "holiday_refund_window_end_day": 45,
     "late_return_start_day": 31,
     "late_return_end_day": 60,
+    "late_return_credit_bonus": 10,
     "defect_coverage_years": 1,
     "return_label_fee": 800,
     "missing_parts_deduction": 15,
-    "approval_limit": 25000,
+    "approval_limit": 15000,
     "approval_channel": "refund-approvals",
     "return_history_days": 90,
     "return_history_handoff_threshold": 3,
@@ -25,7 +31,7 @@
     "payment_mode": "test"
   },
   "guard": {
-    "approval_limit": 25000,
+    "approval_limit": 15000,
     "money_tools": {
       "payments_refund": "amount",
       "payments_credit": "amount"
@@ -33,7 +39,7 @@
   },
   "money_unit": "cents",
   "approval": {
-    "limit": 25000,
+    "limit": 15000,
     "inclusive_limit_needs_approval": false,
     "channel": "refund-approvals",
     "request_tool": "teamchat_request_approval",
