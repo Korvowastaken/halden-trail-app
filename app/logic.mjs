@@ -16,7 +16,8 @@ const SCHEMA = {
     remedy: { type: 'string', enum: ['refund', 'credit', 'exchange', 'replacement', 'none'], description: 'the remedy the customer EXPLICITLY asks for; none if not stated' },
     exchange_sku: { type: 'string' },
     missing_parts: { type: 'boolean', description: 'item returned without parts it was sold with' },
-    item_sent_back: { type: 'string', enum: ['sent', 'not_sent', 'unknown'], description: "'not_sent' ONLY if the customer says they have not yet posted the item or will post it later; otherwise 'sent' if they say it is on its way/returned, else 'unknown'" },
+    item_sent_back: { type: 'string', enum: ['sent', 'not_sent', 'unknown'], description: "'not_sent' if the customer says they still have the item, have not posted it or not started a return, or will post it later; 'sent' if they say it is on its way/returned/handed to the carrier; else 'unknown'" },
+    hypothetical: { type: 'boolean', description: 'the customer only asks what would happen IF they returned the item (a question about eligibility), not asking to process a return now' },
     returned_part: { type: 'string', description: 'if only one part of a kit/bundle is being returned, its name or SKU; else empty' },
     whole_kit: { type: 'boolean', description: 'the customer returns the whole kit/bundle' },
     offer_response: { type: 'string', enum: ['accepts_replacement', 'declines_replacement', 'none'], description: 'only if the customer is answering an offer of a same-item replacement' },
@@ -28,6 +29,8 @@ const SCHEMA = {
   },
 };
 
+const NOT_SENT_RE = /\b(still have (it|them|the)|(have not|haven't|have yet to|not yet|didn't|did not) (yet )?(started|sent|posted|shipped|mailed|returned|begun)|not (been )?(sent|posted|shipped|mailed))/i;
+const CONDITIONAL_RE = /\b(if i (return|send|ship|post|mail|were to|sent|returned)|would i (get|be)|can i get|could i get|am i eligible|do i qualify)\b/i;
 const pick = (o, ...names) => { for (const n of names) if (o && o[n] != null) return o[n]; return undefined; };
 const hash = s => { let h = 0; for (const c of String(s)) h = (h * 31 + c.charCodeAt(0)) | 0; return (h >>> 0).toString(36); };
 
@@ -382,12 +385,19 @@ async function processTicket(ctx, ticketId, hintOrder) {
     }
   }
 
-  // R13: only an explicit "not sent yet" holds the payout; a free label goes out and the ticket waits
-  if (rd.item_sent_back === 'not_sent') {
-    await ctx.effect('payments_label', { ...base, free: true }, { key: `label:${orderId}:${lineId}` });
-    const amt = mode === 'exchange' ? '' : ` Once it is on its way, we will ${mode === 'credit' ? 'issue store credit' : 'refund'} ${ctx.money.fmt(pl.net)}${pl.fee ? ` (item value less the ${ctx.money.fmt(pl.fee)} return label fee)` : ''}.`;
-    await say(ctx, t, 'label', ruleIds, `We've created a return label for you.${amt} Please tell us when you've sent it back.`, 'waiting_on_customer');
-    return { status: 'handled', summary: `${ruleIds.join(', ')}: label created, waiting for customer to send item back (${mode}).` };
+  // R13: no payout until return readiness is verified. The item still being with the customer (or a
+  // question about what would happen if they returned it) holds the payout and the answer is conditional.
+  const stillWithCustomer = rd.item_sent_back === 'not_sent' || !!rd.hypothetical || NOT_SENT_RE.test(text);
+  if (stillWithCustomer && rd.item_sent_back !== 'sent') {
+    const what = mode === 'credit' ? 'store credit' : mode === 'exchange' ? 'an exchange' : 'a refund to your original payment method';
+    const amt = mode === 'exchange' ? '' : ` of ${ctx.money.fmt(pl.net)}${pl.fee ? ` (item value ${ctx.money.fmt(pl.gross)} less the ${ctx.money.fmt(pl.fee)} return label fee)` : ''}`;
+    if (!rd.hypothetical && !CONDITIONAL_RE.test(text)) {
+      await ctx.effect('payments_label', { ...base, free: true }, { key: `label:${orderId}:${lineId}` });
+      await say(ctx, t, 'label', ruleIds, `We've created a return label for you. Once your return is on its way, we will process ${what}${amt}. Please tell us when you've sent it back.`, 'waiting_on_customer');
+      return { status: 'handled', summary: `${ruleIds.join(', ')}: label created, waiting for customer to send item back (${mode}); no payout yet.` };
+    }
+    await say(ctx, t, 'conditional', ruleIds, `If you return the item unused and in its original condition, it qualifies for ${what}${amt}. Nothing has been issued, because we have not received a return yet. Once you've sent it back, tell us and we will process it.`, 'waiting_on_customer');
+    return { status: 'handled', summary: `${ruleIds.join(', ')}: explained eligibility conditionally; item still with customer, no payout.` };
   }
 
   // execute

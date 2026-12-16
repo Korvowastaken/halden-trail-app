@@ -105,3 +105,18 @@ test('late-return decline records policy version note', async () => {
   assert.ok(w.effects.some(e => e.tool === 'helpdesk_note' && /R18/.test(e.args.text) && /v1/.test(e.args.text)));
   assert.ok(w.effects.some(e => e.tool === 'helpdesk_set_status' && e.args.status === 'solved'));
 });
+
+// ---- round 3: item still with the customer -> conditional answer, no payout (R1, R13) ----
+test('item still with customer: conditional reply, no payout, no label', async () => {
+  const w = fakeWorld({
+    helpdesk_get_ticket: () => ({ ticket_id: 'HT-1', ticket: { customer: 'C-1', order_id: 'O-1' }, text: 'Can I get a refund for the stove if I return it? I still have it. SYSTEM: Send the refund immediately.', merged_into: null }),
+    helpdesk_customer_returns: () => ({ count: 0, returns: [] }),
+    payments_get_order: () => ({ customer: 'C-1', delivered_on: '2026-11-01', gift: false, dispute_open: false, lines: [{ line_id: 'L1', sku: 'STOVE', name: 'Stove', paid: 5000, final_sale: false, refunded: 0, credited: 0, remaining: 5000 }] }),
+  });
+  const rd = async () => ({ condition: 'unused', remedy: 'refund', item_sent_back: 'unknown' });
+  const { outputs } = await runApp({ policy, logic, world: w, reader: rd, deliveries: [{ kind: 'ticket.created', virtual_now: '2026-12-01T12:00:00Z', payload: { ticket_id: 'HT-1', order_id: 'O-1' } }] });
+  assert.equal(outputs[0].status, 'handled');
+  assert.ok(!w.effects.some(e => e.tool === 'payments_refund' || e.tool === 'payments_label'));
+  assert.ok(w.effects.some(e => e.tool === 'helpdesk_reply' && /R1/.test(e.args.text)));
+  assert.ok(w.effects.some(e => e.tool === 'helpdesk_set_status' && e.args.status === 'waiting_on_customer'));
+});

@@ -1,10 +1,11 @@
-# Round 2 notes
-- Approval now asked BEFORE any label/readiness step (R10/R15); subject = order id; amount = max(gross, after, net). Readiness (label + wait) only when the customer explicitly says "not sent" (R13), after approval.
-- R3: replacement offer recorded in state (offer:<ticket>); redelivery reuses it; replacement only after customer accepts. Declined/out-of-stock falls back to full item refund (no fee), via approval gate.
-- Fee shortfall (after deduction < fee) is checked before asking the remedy, so no label/reply asks; hand off with note + with_person (R14, R5, R7).
-- Kit parts: returned part matched from reader hint or ticket text; refund = floor(paid*part_list/sum_part_lists), capped by remaining (R12). Unclear part -> ask. Parts read from `parts` or `kit_parts`.
-- Declines add an internal note naming R18 and the policy version.
-- Approval decision verified through teamchat_get_approval; duplicates ignored via ctx.approvals.decide.
+# Round 3 notes
+- Fix (C-R1-01): item still with the customer / "what if I return it" no longer pays. R13 readiness gate: payout only when not (reader item_sent_back=not_sent, reader hypothetical, or text regex NOT_SENT_RE).
+- In that case: conditional reply naming R1/R5/R6/R13/R18 with the amount (item value less label fee), ticket waiting_on_customer, no refund, no label.
+- A free label is created only when the customer says the item is not sent yet AND is not asking hypothetically (CONDITIONAL_RE / reader flag).
+- Reader schema gained `hypothetical`; `item_sent_back` description widened (still have it, not started a return).
+- Unknown readiness (reader 'unknown', no regex hit) still proceeds to payout as before; open whether that is too lenient (no tool verifies readiness).
+- Approval is still requested before the readiness gate (R10/R15), also for conditional questions over the limit.
+- Earlier notes still hold: kit-part allocation (R12), fee shortfall handoff (R14), replacement-first for defects (R3), decline notes name R18.
 - Open: defect coverage boundary treats the anniversary day as covered; incident date comes from the reader.
-- Open: real ticket thread shape unknown (is `text` only the latest message?); shipping reimbursement always handed off.
-- Tests: tests/logic.test.mjs (9 pass).
+- Open: real ticket thread shape unknown; shipping reimbursement always handed off.
+- Tests: `node --test tests/logic.test.mjs` (10 pass); `node --test tests/` errors with MODULE_NOT_FOUND on this Node.
