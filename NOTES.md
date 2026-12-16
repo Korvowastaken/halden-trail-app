@@ -1,7 +1,9 @@
-# Round 22 notes
-- Removed the invented rule id R18 and duplicated ids from replies, notes and summaries. Decisions now cite the clause (R1/R2/R3) plus R5, R6, R9, R10, R11, R13, R17 (R16 only when an approval is involved).
-- Refund replies say "Settlement is pending". The approval request now also writes an internal note (approval id, amount, pending) before status open + deferred.
-- Settlement note cites the stored rule ids, order, line, amount; every payout (item and SHIP) is recorded by refund id, order+line, ticket and order. Settlement with no matching id falls back to ticket_id, order, or the last payout.
-- Replacement consent ("happy for you to send it", "if you have another") is now read as accepting; curly apostrophes are normalised so "don’t send another" is a decline. Out of stock then gives free label + full refund.
-- Tests: tests/round22.test.mjs (run with node --test tests/*.test.mjs; `node --test tests/` fails to resolve the dir).
-- Open: gift credit amount and multi-line shipping handed off; settlement payload shape is a guess; the cause of the R1-01/R17-01 failures was not visible, so wording/rule-id fixes are best effort.
+# Round 23 notes
+- Root cause of R5/R6/R12 failures: "you sent me a red one", "the box had X in it", "supposed to be blue" were not read as wrong item, so the label fee was deducted. fillGaps now has broad wrong-item and arrival-damage cues (also overrides changed_mind/other).
+- R8: gift recipient (ticket customer == order.gift_recipient, or differs from buyer) now gets store credit directly (item value less fee unless seller error), to the ticket customer. Gift + defect, or gift + paid shipping on a seller error, still hand off.
+- R14: helpdesk read budget is retry_max + 1 calls (first call plus 3 retries); tests updated.
+- R9: identification only by order number or email (no lookup by customer id).
+- Every waiting_on_customer reply now also writes an internal note (reason, rule ids). Asks cite R15/R9/R17 (not R16).
+- Settlement note now lists the case (order, lines, amounts) and the basis (kit allocation, fee, shipping).
+- Tests: tests/round23.test.mjs; run `node --test tests/*.test.mjs`.
+- Open: settlement payload shape is a guess; gift credit with paid shipping on a seller error is handed off; no real order/email match check on find_orders results.

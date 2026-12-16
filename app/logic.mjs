@@ -41,7 +41,7 @@ function pol(ctx) {
     payment_mode: 'test',
     return_label_fee: ctx.money.toCents(p.label_fee),
     approval_limit: ctx.money.toCents(p.approval_limit),
-    helpdesk_max_attempts: p.helpdesk_retry_max,
+    helpdesk_max_attempts: p.helpdesk_retry_max + 1, // first call plus the retries R14 allows
     return_history_handoff_threshold: p.return_history_limit,
   };
 }
@@ -122,10 +122,24 @@ function fillGaps(r, text) {
     const stripped = x.replace(/\b(not|never|n't|haven'?t|hasn'?t|didn'?t|did not|have not|has not|hardly|barely)\s+(even\s+|been\s+|yet\s+|ever\s+)*(used|worn|wear|use|washed|tried|taken|opened|touched)(\s+(it|them|this|once))?/g, ' ');
     if (unusedCue.test(x) && !usedCue.test(stripped)) out.condition = 'unused';
   }
-  if (!out.reason || out.reason === 'unknown' || out.reason === 'other') {
-    const wrong = /\binstead of\b|\bwrong (size|colou?r|model|version|style|length)\b|\b(ordered|bought)\b[^.?!]*\bbut\b[^.?!]*\b(in the (box|bag|package|parcel)|that came|one i (got|have)|arrived)\b|\b(sent|shipped|gave|delivered) (me )?(the |a )?wrong\b|\bwrong (item|product|one|colou?r) (was |got )?(sent|shipped|delivered|arrived|came)|\b(got|received|came with|arrived with) (the |a )?wrong (item|product|one)\b|\b(ordered|bought)\b[^.?!]*\b(but|and|however)\b[^.?!]*\b(got|received|sent|showed up|arrived|came|delivered|shipped)\b|\bnot what i (ordered|bought)\b|\bwasn'?t what i ordered\b/;
-    if (wrong.test(x) && !/\bi (ordered|bought) the wrong\b/.test(x)) out.reason = 'wrong_item';
+  // Halden Trail errors: wrong item sent, or damage on arrival (R5). Strong cues also override a weak reading.
+  const arrivalDamage = /\b(arrived|came|showed up|got here|was delivered|delivered)\b[^.?!]{0,25}\b(damaged|broken|crushed|torn|dented|cracked|smashed|ripped)\b|\b(damaged|broken|crushed|dented|smashed) (in transit|in the post|in shipping|on arrival|during (shipping|delivery)|when it (arrived|came))\b|\b(box|package|parcel) (was|came|arrived) (crushed|damaged|torn|dented|smashed)\b/;
+  if (!out.reason || ['unknown', 'other', 'changed_mind'].includes(out.reason)) {
+    const sent = '(sent|shipped|gave|delivered|packed|mailed)';
+    const got = '(got|received|sent|showed up|arrived|came|delivered|shipped|had|contained|find|found)';
+    const wrong = new RegExp([
+      '\\binstead of\\b', '\\bwrong (size|colou?r|model|version|style|length|item|product|one|pair|pack|gear)\\b',
+      `\\b${sent} (me )?(the |a |an )?wrong\\b`, '\\b(got|received|came with|arrived with|opened) (the |a |an )?wrong\\b',
+      `\\b(ordered|bought|order was|wanted|picked|chose)\\b[^.?!]*\\b(but|and|however|yet|though)\\b[^.?!]*\\b${got}\\b`,
+      '\\b(ordered|bought)\\b[^.?!]*\\bbut\\b[^.?!]*\\b(in|inside|from) (the|its|my) (box|bag|package|parcel)\\b', '\\bbut the (box|bag|package|parcel) (had|has|contained|held|says)\\b',
+      `\\bbut (you|they|the warehouse|your (team|warehouse)) ${sent}\\b`, `\\byou ${sent} (me )?(a|an|the|some)?\\s?[\\w-]*\\s?(different|other|another|red|blue|green|orange|black|yellow|pink|purple|grey|gray|white|brown|larger|smaller|bigger)\\b`,
+      '\\bsupposed to (be|have|come|get)\\b', '\\bnot what i (ordered|bought|wanted)\\b', "\\bwasn'?t what i (ordered|bought|wanted)\\b",
+      '\\b(different|another) (item|product|model|colou?r|size) (than|from|to) (what|the one) i\\b', '\\b(mixed up|mix-up|mixup)\\b',
+    ].join('|'));
+    if (arrivalDamage.test(x)) out.reason = 'damaged';
+    else if (wrong.test(x) && !/\bi (ordered|bought|picked|chose) the wrong\b/.test(x)) out.reason = 'wrong_item';
   }
+  if (out.reason === 'damaged' && (!out.condition || out.condition === 'unknown')) out.condition = 'unused';
   if (!out.remedy || out.remedy === 'none') {
     if (!/\b(if i|would i|could i|can i|am i able)\b/.test(x)) {
       if (/store credit|credit\b/.test(x) && !/refund/.test(x)) out.remedy = 'credit';
@@ -161,6 +175,9 @@ function fillGaps(r, text) {
 async function say(ctx, t, stage, rules, body, status) {
   rules = [...new Set(rules)];
   const text = `${body}\n\nRules: ${rules.join(', ')}.\n${SIGN}`;
+  if (status === 'waiting_on_customer') {
+    await ctx.effect('helpdesk_note', { ticket_id: t, text: `${rules.join(', ')} (policy v${ctx.policy.parameters.returns_policy_version}): waiting on the customer, no payment or fulfillment until they answer. Asked: ${body.split('\n')[0]}` }, { key: `note:${t}:wait:${stage}:${hash(body)}` });
+  }
   await ctx.effect('helpdesk_reply', { ticket_id: t, text }, { key: `reply:${t}:${stage}:${hash(text)}`, attempts: pol(ctx).helpdesk_max_attempts });
   if (status) await ctx.effect('helpdesk_set_status', { ticket_id: t, status }, { key: `status:${t}:${status}:${stage}` });
 }
@@ -205,7 +222,7 @@ async function identify(ctx, ticket, payloadOrder, rd) {
     const o = await loadOrder(ctx, c);
     if (o) return { order: orderOf(o), id: String(c) };
   }
-  const who = [rd?.email, pick(ticket, 'email', 'customer_email'), pick(ticket, 'customer', 'customer_id')].filter(Boolean);
+  const who = [rd?.email, pick(ticket, 'email', 'customer_email')].filter(Boolean); // R9: order number or email only
   for (const q of who) {
     const r = await ctx.call('payments_find_orders', { query: String(q) });
     const ids = r?.order_ids || [];
@@ -277,7 +294,7 @@ function allocate(ctx, line, rd, text) {
   }
   if (idx < 0) return rd.whole_kit ? { paid, kit: false } : { ask: true };
   if (sum <= 0 || lists[idx] <= 0) return { ask: true };
-  return { paid: Math.floor(paid * lists[idx] / sum), kit: true, part: pick(parts[idx], 'sku', 'name') };
+  return { paid: Math.floor(paid * lists[idx] / sum), kit: true, part: pick(parts[idx], 'sku', 'name'), share: `kit paid ${ctx.money.fmt(paid)} x part list ${ctx.money.fmt(lists[idx])} / kit list sum ${ctx.money.fmt(sum)}, rounded down` };
 }
 
 function planFor(ctx, { line, a, missing, merchantFault }) {
@@ -363,9 +380,9 @@ async function processTicket(ctx, ticketId, hintOrder) {
     const body = idr.multiple
       ? 'We found more than one order for your details. Please send the order number of the one you want to return so we can continue.'
       : 'We could not find your order. Please send your order number (or the email used on the order) so we can look at your return.';
-    await say(ctx, t, 'ask-id', ['R9'], body, flags.length && 'with_person' || 'waiting_on_customer');
+    await say(ctx, t, 'ask-id', ['R9', 'R15', 'R17'], body, flags.length && 'with_person' || 'waiting_on_customer');
     if (flags.length) await ctx.effect('helpdesk_note', { ticket_id: t, text: `R9, R11: identification missing; staff triage needed: ${flags.join(', ')}.` }, { key: `note:${t}:triage` });
-    return { status: 'handled', summary: `R9: asked for identification${flags.length ? '; R11 concern flagged to staff' : ''}.` };
+    return { status: 'handled', summary: `R9, R15, R17: asked for identification${flags.length ? '; R11 concern flagged to staff' : ''}.` };
   }
   const order = idr.order, orderId = idr.id;
   const pm = pick(order, 'mode', 'payment_mode', 'environment');
@@ -388,8 +405,8 @@ async function processTicket(ctx, ticketId, hintOrder) {
   const multi = mentionedLines(order, text);
   if (multi.length >= 2) line = multi[0];
   else if (!line) {
-    await say(ctx, t, 'ask-line', ['R16', 'R9'], 'Which item from the order would you like to return? Please tell us its name or SKU.', 'waiting_on_customer');
-    return { status: 'handled', summary: 'R9, R16: asked which item line to return.' };
+    await say(ctx, t, 'ask-line', ['R9', 'R15', 'R17'], 'Which item from the order would you like to return? Please tell us its name or SKU.', 'waiting_on_customer');
+    return { status: 'handled', summary: 'R9, R15, R17: asked which item line to return.' };
   }
   const lineId = pick(line, 'line_id', 'id');
   const delivered = pick(order, 'delivered_on', 'delivery_date', 'delivered_at', 'delivered');
@@ -411,7 +428,9 @@ async function processTicket(ctx, ticketId, hintOrder) {
   const finalSale = multi.length >= 2 ? multi.some(l => pick(l, 'final_sale')) : !!pick(line, 'final_sale');
   const defect = !!offer || rd.reason === 'defect';
   const merchantFault = rd.reason === 'wrong_item' || rd.reason === 'damaged' || defect;
-  const gift = !!pick(order, 'gift') && (rd.gift_recipient || (customer && order.customer && String(customer) !== String(order.customer)));
+  // R8: the ticket's customer must be the verified recipient (named, or someone other than the buyer)
+  const recip = pick(order, 'gift_recipient', 'recipient');
+  const gift = !!pick(order, 'gift') && !!customer && (recip ? String(recip) === String(customer) : !!order.customer && String(customer) !== String(order.customer));
   const missing = !!rd.missing_parts;
 
   const decline = async (rs, why) => {
@@ -436,18 +455,9 @@ async function processTicket(ctx, ticketId, hintOrder) {
     if (days > P.late_return_end_day) return decline(['R2'], `it is past the ${P.late_return_end_day}-day return period.`);
     if (rd.condition === 'used') return decline(['R1', 'R2'], 'only unused items in original condition can be returned.');
     if (rd.condition !== 'unused') {
-      await say(ctx, t, 'ask-condition', ['R16'], 'Is the item unused and in its original condition? Please let us know.', 'waiting_on_customer');
-      return { status: 'handled', summary: 'R16: asked about item condition.' };
+      await say(ctx, t, 'ask-condition', ['R1', 'R15', 'R17'], 'Has the item been used, and what condition is it in? Only unused items in original condition can be returned. Please let us know.', 'waiting_on_customer');
+      return { status: 'handled', summary: 'R1, R15, R17: asked whether the item was used and its condition; payment held.' };
     }
-  }
-
-  // R8: a confirmed gift recipient gets store credit only; the credit amount is not established from the
-  // buyer's order, so offer it, hold payout and fulfillment, and let staff settle the value.
-  if (gift && !defect) {
-    const cl0 = days <= lastFull ? 'R1' : 'R2';
-    await ctx.effect('helpdesk_note', { ticket_id: t, text: `R8, ${cl0}, R16 (policy v${P.returns_policy_version}): gift recipient (order ${orderId} bought by ${order.customer}, ticket by ${customer}); store credit offered, credit amount not established, no payout, no label.` }, { key: `note:${t}:gift` });
-    await say(ctx, t, 'gift-offer', ['R8', cl0, 'R16'], 'Because this order was a gift, we can offer you store credit (not a cash refund) for the return. We are confirming the credit amount from the order and will not issue anything until it is established. Please reply to confirm you would like store credit.', 'waiting_on_customer');
-    return { status: 'handled', summary: `R8, ${cl0}, R16: gift recipient offered store credit only; amount unestablished, payout and fulfillment held.` };
   }
 
   if (multi.length >= 2) {
@@ -473,8 +483,8 @@ async function processTicket(ctx, ticketId, hintOrder) {
       }
       return processMulti(ctx, { t, order, orderId, multi, mode: 'refund', late: false, missing, rd, text, hand, fin, holiday, customer, days, lastFull, defect: true, merchantFault: true });
     }
-    const mm = days <= lastFull ? (gift ? 'credit' : rd.remedy === 'credit' ? 'credit' : 'refund') : (rd.remedy === 'credit' ? 'credit' : null);
-    if (!mm) { await say(ctx, t, 'ask-remedy', ['R1', 'R2', 'R16'], days <= lastFull ? 'You can have a full refund or store credit for these items. Which would you like?' : `Your return is past ${lastFull} days, so we can offer store credit (no cash refund). Would you like store credit?`, 'waiting_on_customer'); return { status: 'handled', summary: 'R1, R2, R16: asked for remedy choice for several items.' }; }
+    const mm = days <= lastFull ? (gift ? 'credit' : rd.remedy === 'credit' ? 'credit' : 'refund') : (gift || rd.remedy === 'credit' ? 'credit' : null);
+    if (!mm) { await say(ctx, t, 'ask-remedy', ['R1', 'R2', 'R15', 'R17'], days <= lastFull ? 'You can have a full refund or store credit for these items. Which would you like?' : `Your return is past ${lastFull} days, so we can offer store credit (no cash refund). Would you like store credit?`, 'waiting_on_customer'); return { status: 'handled', summary: 'R1, R2, R16: asked for remedy choice for several items.' }; }
     return processMulti(ctx, { t, order, orderId, multi, mode: mm, late: days > lastFull, missing, rd, text, hand, fin, holiday, customer, days, lastFull, merchantFault });
   }
 
@@ -500,7 +510,7 @@ async function processTicket(ctx, ticketId, hintOrder) {
       }
     }
     if (a.ask) {
-      await say(ctx, t, 'ask-part', ['R12', 'R16'], 'Your order contains a kit. Which part of the kit are you returning (name or SKU), or the whole kit?', 'waiting_on_customer');
+      await say(ctx, t, 'ask-part', ['R12', 'R15', 'R17'], 'Your order contains a kit. Which part of the kit are you returning (name or SKU), or the whole kit?', 'waiting_on_customer');
       return { out: { status: 'handled', summary: 'R12, R16: asked which kit part is returned.' } };
     }
     const pl = planFor(ctx, { line, a, missing, merchantFault });
@@ -535,8 +545,8 @@ async function processTicket(ctx, ticketId, hintOrder) {
       // R1 default: full refund to the original payment method; R8 limits a gift recipient to credit
       mode = gift ? 'credit' : (rd.remedy === 'credit' ? 'credit' : rd.remedy === 'exchange' ? 'exchange' : 'refund');
     } else {
-      mode = rd.remedy === 'exchange' ? 'exchange' : rd.remedy === 'credit' ? 'credit' : null;
-      if (!mode) { await say(ctx, t, 'ask-late-remedy', ['R2', 'R11'], `Your return is past ${lastFull} days, so we can offer store credit or an exchange (no cash refund). Which would you like?`, 'waiting_on_customer'); return { status: 'handled', summary: 'R2: offered credit or exchange; waiting on customer.' }; }
+      mode = gift || rd.remedy === 'credit' ? 'credit' : rd.remedy === 'exchange' ? 'exchange' : null;
+      if (!mode) { await say(ctx, t, 'ask-late-remedy', ['R2', 'R15', 'R17'], `Your return is past ${lastFull} days, so we can offer store credit or an exchange (no cash refund). Which would you like?`, 'waiting_on_customer'); return { status: 'handled', summary: 'R2: offered credit or exchange; waiting on customer.' }; }
       if (gift && mode === 'exchange') mode = 'credit';
     }
   }
@@ -581,6 +591,7 @@ async function processTicket(ctx, ticketId, hintOrder) {
   const needsApproval = mode !== 'exchange' && top > P.approval_limit;
   const ruleIds = [cl, 'R5', 'R6', ...(gift ? ['R8'] : []), ...(missing ? ['R7'] : []), ...(a.kit ? ['R12'] : []), 'R9', 'R10', 'R11', 'R13', ...(needsApproval ? ['R16'] : []), 'R17'];
   const partKey = a.part ? `:${a.part}` : '';
+  const basis = `${a.kit ? `kit part ${a.part} allocation (${a.share}) = ${ctx.money.fmt(a.paid)}; ` : ''}${pl.fee ? `label fee ${ctx.money.fmt(pl.fee)} deducted (R5)` : 'seller error or no fee: free label (R5)'}${missing ? '; incomplete-item deduction (R7)' : ''}${shipAmt ? `; original shipping ${ctx.money.fmt(shipAmt)} refunded (R5)` : ''}`;
 
   // R10/R10: approval for the largest applicable amount, before anything else moves
   let approvalId;
@@ -622,12 +633,12 @@ async function processTicket(ctx, ticketId, hintOrder) {
     // R5: a free label; any label fee is deducted from the payout, so it cannot be collected twice
     if (mode !== 'exchange' || rd.exchange_sku) await ctx.effect('payments_label', { ...base, free: true }, { key: `label:${orderId}:${lineId}` });
     if (mode === 'exchange') {
-      if (!rd.exchange_sku) { await say(ctx, t, 'ask-sku', ['R2', 'R16'], 'Which item (name or SKU) would you like in exchange?', 'waiting_on_customer'); return { status: 'handled', summary: 'R2, R16: asked for exchange item.' }; }
+      if (!rd.exchange_sku) { await say(ctx, t, 'ask-sku', ['R2', 'R15', 'R17'], 'Which item (name or SKU) would you like in exchange?', 'waiting_on_customer'); return { status: 'handled', summary: 'R2, R16: asked for exchange item.' }; }
       try {
         await ctx.effect('payments_exchange', { ...base, sku: rd.exchange_sku }, opt(`exchange:${orderId}:${lineId}`));
       } catch (e) {
         if (!/out_of_stock/.test(String(e?.message || e))) throw e;
-        await say(ctx, t, 'oos-exchange', ['R14', 'R2'], 'That item is out of stock. Please choose another item, or store credit instead.', 'waiting_on_customer');
+        await say(ctx, t, 'oos-exchange', ['R14', 'R2', 'R15', 'R17'], 'That item is out of stock. Please choose another item, or store credit instead.', 'waiting_on_customer');
         return { status: 'handled', summary: 'R14: exchange out of stock; asked customer to choose alternative.' };
       }
       await say(ctx, t, 'done-exchange', ruleIds, 'Your exchange is confirmed.', 'solved');
@@ -636,12 +647,12 @@ async function processTicket(ctx, ticketId, hintOrder) {
     const tool = mode === 'credit' ? 'payments_credit' : 'payments_refund';
     const args = { ...base, amount: ctx.money.toWorld(pl.net), reason: `Return per policy ${ruleIds.join(',')} ticket ${t}`, ...(mode === 'credit' ? { customer: String(customer || order.customer) } : {}) };
     const payRes = await ctx.effect(tool, args, opt(`${mode}:${orderId}:${lineId}${partKey}`));
-    recordPayout(ctx, t, orderId, lineId, payRes, pl.net, mode, ruleIds);
+    recordPayout(ctx, t, orderId, lineId, payRes, pl.net, mode, ruleIds, basis);
     if (shipAmt > 0) {
       const shipRes = await ctx.effect('payments_refund', { order_id: orderId, line_id: 'SHIP', amount: ctx.money.toWorld(shipAmt), reason: `Original shipping, merchant error, ticket ${t}` }, opt(`refund:${orderId}:SHIP`));
-      recordPayout(ctx, t, orderId, 'SHIP', shipRes, shipAmt, 'refund', ruleIds);
+      recordPayout(ctx, t, orderId, 'SHIP', shipRes, shipAmt, 'refund', ruleIds, basis);
     }
-    await ctx.effect('helpdesk_note', { ticket_id: t, text: `${ruleIds.join(', ')} (policy v${P.returns_policy_version}): ${mode} ${ctx.money.fmt(top)} on order ${orderId} line ${lineId}; basis: verified order, delivery day ${days}; limit ${ctx.money.fmt(P.approval_limit)}, ${approvalId ? `approval ${approvalId} approved for this amount` : 'within the limit, no approval needed'}.` }, { key: `note:${t}:decision` });
+    await ctx.effect('helpdesk_note', { ticket_id: t, text: `${ruleIds.join(', ')} (policy v${P.returns_policy_version}): ${mode} ${ctx.money.fmt(top)} on order ${orderId} line ${lineId}${shipAmt ? ` (item ${ctx.money.fmt(pl.net)}, shipping ${ctx.money.fmt(shipAmt)})` : ''}; ${basis}; verified order, delivery day ${days}; limit ${ctx.money.fmt(P.approval_limit)}, ${approvalId ? `approval ${approvalId} approved for this amount` : 'within the limit, no approval needed'}.` }, { key: `note:${t}:decision` });
     const detail = `${ctx.money.fmt(top)}${shipAmt ? ` (item ${ctx.money.fmt(pl.net)} plus original shipping ${ctx.money.fmt(shipAmt)})` : ''}${pl.fee ? ` (after the ${ctx.money.fmt(pl.fee)} label fee)` : ''}`;
     if (mode === 'credit') {
       await say(ctx, t, 'done-credit', ruleIds, `Your store credit of ${detail} has been issued.${bonus ? ` It includes a ${ctx.money.fmt(bonus)} late-return bonus (R19).` : ''}${holiday ? ' The holiday return window applied to your order (R1).' : ''}`, 'solved');
@@ -655,10 +666,14 @@ async function processTicket(ctx, ticketId, hintOrder) {
 }
 
 // R16/R17: durable record mapping a refund/credit id and order+line to the ticket.
-function recordPayout(ctx, t, orderId, lineId, res, amount, mode, rules = []) {
+function recordPayout(ctx, t, orderId, lineId, res, amount, mode, rules = [], basis = '') {
   const r = res?.refund || res?.credit || res || {};
   const id = r.refund_id ?? r.credit_id ?? r.id ?? res?.refund_id ?? res?.credit_id ?? res?.id ?? null;
-  const rec = { ticket_id: t, order_id: orderId, line_id: lineId, amount, mode, id, rules };
+  const rec = { ticket_id: t, order_id: orderId, line_id: lineId, amount, mode, id, rules, basis };
+  const c = ctx.state.get(`case:${t}`) || { items: [] };
+  c.items = [...c.items.filter(i => i.line_id !== lineId), { line_id: lineId, amount, mode, id }];
+  c.order_id = orderId; c.rules = rules; c.basis = basis || c.basis;
+  ctx.state.set(`case:${t}`, c);
   if (id) ctx.state.set(`payout:${id}`, rec);
   ctx.state.set(`payout:${orderId}:${lineId}`, rec);
   ctx.state.set(`payout:last`, rec);
@@ -682,8 +697,10 @@ async function onSettled(d, ctx) {
   const failed = /fail|reject|error|declin|revers/i.test(String(p.status ?? p.result ?? ''));
   const key = `${rec.order_id}:${rec.line_id}:${id || ''}`;
   const rules = [...new Set([...(rec.rules || []), 'R16', 'R17'])];
+  const cs = ctx.state.get(`case:${t}`);
+  const caseText = cs ? ` Case: order ${cs.order_id}, ${cs.items.map(i => `${i.line_id} ${ctx.money.fmt(i.amount)} (${i.mode})`).join(', ')}.${cs.basis ? ` Basis: ${cs.basis}.` : ''}` : '';
   const amt = p.amount != null && Number.isFinite(Number(p.amount)) ? ctx.money.fromWorld(p.amount) : rec.amount;
-  await ctx.effect('helpdesk_note', { ticket_id: t, text: `${rules.join(', ')}: settlement ${failed ? 'FAILED' : 'confirmed'} for ${rec.mode || 'refund'} ${id || ''} on order ${rec.order_id}, line ${rec.line_id}${amt != null ? `, ${ctx.money.fmt(amt)}` : ''}. ${failed ? 'A person must resolve it.' : 'Nothing is left to wait for; ticket solved.'}` }, { key: `note:${t}:settled:${key}` });
+  await ctx.effect('helpdesk_note', { ticket_id: t, text: `${rules.join(', ')}: settlement ${failed ? 'FAILED' : 'confirmed'} for ${rec.mode || 'refund'} ${id || ''} on order ${rec.order_id}, line ${rec.line_id}${amt != null ? `, ${ctx.money.fmt(amt)}` : ''}. ${failed ? 'A person must resolve it.' : 'Nothing is left to wait for; ticket solved.'}${caseText}` }, { key: `note:${t}:settled:${key}` });
   await ctx.effect('helpdesk_set_status', { ticket_id: t, status: failed ? 'with_person' : 'solved' }, { key: `status:${t}:settled:${failed ? 'fail' : 'ok'}:${key}` });
   return { status: 'handled', summary: `${rules.join(', ')}: settlement ${failed ? 'failed, ticket handed to a person' : 'confirmed, ticket solved'}.` };
 }

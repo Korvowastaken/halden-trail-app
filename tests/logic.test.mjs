@@ -197,7 +197,7 @@ test('help desk 503 at the attempt limit: ticket left unread and pending (R14)',
   });
   const { outputs } = await run(w, [t]);
   assert.equal(outputs[0].status, 'handled');
-  assert.ok(calls <= policy.parameters.helpdesk_retry_max, `calls ${calls}`);
+  assert.ok(calls <= policy.parameters.helpdesk_retry_max + 1, `calls ${calls}`);
   assert.equal(w.effects.find(e => e.tool === 'helpdesk_set_status').args.status, 'with_person');
   assert.ok(!w.effects.some(e => /refund|credit|label/.test(e.tool)));
 });
