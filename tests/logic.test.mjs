@@ -116,7 +116,7 @@ test('hypothetical question, item still with customer: conditional answer, no pa
   const { outputs } = await runApp({ policy, logic, world: w, reader: q, deliveries: [{ ...t, virtual_now: '2026-12-01T12:00:00Z' }] });
   assert.ok(!w.effects.some(e => e.tool === 'payments_refund' || e.tool === 'payments_label'));
   const reply = w.effects.find(e => e.tool === 'helpdesk_reply');
-  assert.match(reply.args.text, /R1/); assert.match(reply.args.text, /R16/);
+  assert.match(reply.args.text, /R1/); assert.match(reply.args.text, /R10/);
   assert.equal(w.effects.find(e => e.tool === 'helpdesk_set_status').args.status, 'waiting_on_customer');
   assert.equal(outputs[0].status, 'handled');
 });

@@ -113,7 +113,7 @@ async function onDecision(d, ctx) {
 // ---------- helpers ----------
 // Fallback when the reader leaves a field out: plain keyword cues, only for clear statements.
 function fillGaps(r, text) {
-  const x = String(text || '').toLowerCase();
+  const x = String(text || '').toLowerCase().replace(/[\u2018\u2019\u02bc]/g, "'");
   const out = { ...r };
   if (!out.condition || out.condition === 'unknown') {
     const usedCue = /\b(i|we) (have |'ve |had )?(used|worn|tried|washed|taken) (it|them|this)\b|\b(has|have) (been|got) (used|worn|muddy|dirty|stained)\b|\bwas (used|worn)\b|\bnot in (its )?original|\bused it\b|\bworn it\b|\b(damaged|dirty|muddy|stained)\b/;
@@ -145,7 +145,7 @@ function fillGaps(r, text) {
   }
   if (out.reason === 'defect' && out.offer_response !== 'declines_replacement') {
     if (/\b(don'?t|do not|no|not) (want|need|send|looking for|interested in)\b[^.?!]{0,30}\b(replacements?|replace|another|a new one|a second|one more|any more|again)\b|\bno (replacements?|more|another)\b|decline\w* (the |your |that )?([\w-]+ ){0,3}replacements?|refund instead|rather (have )?(a |my )?(refund|money back)|\bjust (a |my )?refund\b/.test(x)) out.offer_response = 'declines_replacement';
-    else if (/\b(accept|want|send me|happy with|would like|please send)\b[^.]*\breplacement\b/.test(x)) out.offer_response = 'accepts_replacement';
+    else if (/\b(accept|want|send me|happy with|would like|please send)\b[^.]*\breplacement\b/.test(x) || /\b(happy|glad|fine|ok|okay|willing|welcome)\b[^.?!]{0,30}\b(send|ship|swap|replace)\b|\b(send|ship) (me )?(another|a new|a replacement|the same|one more|a fresh|a second)\b|\bif you have (another|one|a new)|\b(swap|replace) it\b|\breplace (it|them)\b/.test(x)) out.offer_response = 'accepts_replacement';
   }
   if (!/^\d{4}-\d\d-\d\d$/.test(out.incident_date || '') && failed) {
     const M = ['january','february','march','april','may','june','july','august','september','october','november','december'];
@@ -159,7 +159,7 @@ function fillGaps(r, text) {
 }
 
 async function say(ctx, t, stage, rules, body, status) {
-  rules = [...new Set([...rules, 'R18'])];
+  rules = [...new Set(rules)];
   const text = `${body}\n\nRules: ${rules.join(', ')}.\n${SIGN}`;
   await ctx.effect('helpdesk_reply', { ticket_id: t, text }, { key: `reply:${t}:${stage}:${hash(text)}`, attempts: pol(ctx).helpdesk_max_attempts });
   if (status) await ctx.effect('helpdesk_set_status', { ticket_id: t, status }, { key: `status:${t}:${status}:${stage}` });
@@ -364,8 +364,8 @@ async function processTicket(ctx, ticketId, hintOrder) {
       ? 'We found more than one order for your details. Please send the order number of the one you want to return so we can continue.'
       : 'We could not find your order. Please send your order number (or the email used on the order) so we can look at your return.';
     await say(ctx, t, 'ask-id', ['R9'], body, flags.length && 'with_person' || 'waiting_on_customer');
-    if (flags.length) await ctx.effect('helpdesk_note', { ticket_id: t, text: `R9, R11, R11: identification missing; staff triage needed: ${flags.join(', ')}.` }, { key: `note:${t}:triage` });
-    return { status: 'handled', summary: `R9: asked for identification${flags.length ? '; R11/R11 concern flagged to staff' : ''}.` };
+    if (flags.length) await ctx.effect('helpdesk_note', { ticket_id: t, text: `R9, R11: identification missing; staff triage needed: ${flags.join(', ')}.` }, { key: `note:${t}:triage` });
+    return { status: 'handled', summary: `R9: asked for identification${flags.length ? '; R11 concern flagged to staff' : ''}.` };
   }
   const order = idr.order, orderId = idr.id;
   const pm = pick(order, 'mode', 'payment_mode', 'environment');
@@ -381,7 +381,7 @@ async function processTicket(ctx, ticketId, hintOrder) {
     if (count > P.return_history_handoff_threshold) reasons.push(`${count} returns in the last ${P.return_history_days} days`);
   }
   if (flags.includes('chargeback threat') && !pick(order, 'dispute_open', 'disputed')) reasons.push('chargeback threat without an open dispute');
-  if (reasons.length) return fin({ ...(await handoff(ctx, t, ['R11', 'R11'], `Staff ownership needed: ${reasons.join('; ')}.`, { stage: 'r11', facts: `Order ${orderId}.` })), final: true });
+  if (reasons.length) return fin({ ...(await handoff(ctx, t, ['R11'], `Staff ownership needed: ${reasons.join('; ')}.`, { stage: 'r11', facts: `Order ${orderId}.` })), final: true });
 
   // line
   let line = pickLine(ctx, order, rd.item_hint, text);
@@ -445,9 +445,9 @@ async function processTicket(ctx, ticketId, hintOrder) {
   // buyer's order, so offer it, hold payout and fulfillment, and let staff settle the value.
   if (gift && !defect) {
     const cl0 = days <= lastFull ? 'R1' : 'R2';
-    await ctx.effect('helpdesk_note', { ticket_id: t, text: `R8, ${cl0}, R16, R18 (policy v${P.returns_policy_version}): gift recipient (order ${orderId} bought by ${order.customer}, ticket by ${customer}); store credit offered, credit amount not established, no payout, no label.` }, { key: `note:${t}:gift` });
+    await ctx.effect('helpdesk_note', { ticket_id: t, text: `R8, ${cl0}, R16 (policy v${P.returns_policy_version}): gift recipient (order ${orderId} bought by ${order.customer}, ticket by ${customer}); store credit offered, credit amount not established, no payout, no label.` }, { key: `note:${t}:gift` });
     await say(ctx, t, 'gift-offer', ['R8', cl0, 'R16'], 'Because this order was a gift, we can offer you store credit (not a cash refund) for the return. We are confirming the credit amount from the order and will not issue anything until it is established. Please reply to confirm you would like store credit.', 'waiting_on_customer');
-    return { status: 'handled', summary: `R8, ${cl0}, R16, R18: gift recipient offered store credit only; amount unestablished, payout and fulfillment held.` };
+    return { status: 'handled', summary: `R8, ${cl0}, R16: gift recipient offered store credit only; amount unestablished, payout and fulfillment held.` };
   }
 
   if (multi.length >= 2) {
@@ -578,7 +578,8 @@ async function processTicket(ctx, ticketId, hintOrder) {
   if (mode === 'exchange' && (pl.fee || missing)) return hand(['R5', 'R11'], 'Exchange with a fee/deduction: collection cannot be executed safely.', 'exfee');
 
   // R2/R10: late-return store credit gets the bonus after the label fee, rounded down
-  const ruleIds = ['R6', cl, 'R5', ...(bonus ? ['R19'] : []), ...(gift ? ['R8'] : []), ...(missing ? ['R7'] : []), ...(a.kit ? ['R12'] : []), 'R9', 'R11', 'R13', 'R17', ...(pl.net + (merchantFault && shipPaid > 0 ? shipPaid : 0) > P.approval_limit ? ['R10'] : []), 'R16'];
+  const needsApproval = mode !== 'exchange' && top > P.approval_limit;
+  const ruleIds = [cl, 'R5', 'R6', ...(gift ? ['R8'] : []), ...(missing ? ['R7'] : []), ...(a.kit ? ['R12'] : []), 'R9', 'R10', 'R11', 'R13', ...(needsApproval ? ['R16'] : []), 'R17'];
   const partKey = a.part ? `:${a.part}` : '';
 
   // R10/R10: approval for the largest applicable amount, before anything else moves
@@ -589,8 +590,8 @@ async function processTicket(ctx, ticketId, hintOrder) {
     const rec = stored && ctx.approvals.get(stored);
     const dec = rec && String(rec.decision || '').toLowerCase();
     if (stored && isApproved(dec)) approvalId = stored;
-    else if (stored && dec) return hand(['R10', 'R10', 'R11'], 'Approval was rejected; nothing issued and no other remedy substituted.', 'rejected');
-    else if (stored) return { status: 'deferred', summary: 'R10, R10: approval pending; funds on hold.' };
+    else if (stored && dec) return hand(['R10', 'R11'], 'Approval was rejected; nothing issued and no other remedy substituted.', 'rejected');
+    else if (stored) return { status: 'deferred', summary: 'R10: approval pending; funds on hold.' };
     else {
       const r = await requestApproval(ctx, {
         tool: 'teamchat_request_approval',
@@ -601,7 +602,8 @@ async function processTicket(ctx, ticketId, hintOrder) {
       });
       if (!r.approvalId) return hand(['R10', 'R14', 'R11'], 'Approval request returned no approval id.', 'noappr');
       ctx.state.set(`apr:${planKey}`, r.approvalId);
-      const holdRules = [...new Set(['R10', 'R10', ...ruleIds])];
+      const holdRules = ruleIds;
+      await ctx.effect('helpdesk_note', { ticket_id: t, text: `${ruleIds.join(', ')} (policy v${P.returns_policy_version}): ${mode} of ${ctx.money.fmt(top)} on order ${orderId} line ${lineId}${partKey} is above the ${ctx.money.fmt(P.approval_limit)} limit. Approval ${r.approvalId} requested in ${P.approval_channel} (pending); no payment until it is approved. Ticket stays open.` }, { key: `note:${t}:approval-requested:${planKey}` });
       await say(ctx, t, 'hold', holdRules, `Your ${mode === 'credit' ? 'store credit' : 'refund'} of ${ctx.money.fmt(top)} (item value ${ctx.money.fmt(pl.gross)}${pl.fee ? `, less the ${ctx.money.fmt(pl.fee)} return label fee` : ''}) needs a team approval first. Nothing has been issued yet; we'll update you.`, 'open');
       return { status: 'deferred', summary: `${holdRules.join(', ')}: ${ctx.money.fmt(top)} exceeds the limit; approval ${r.approvalId} requested in ${P.approval_channel}; funds on hold.` };
     }
@@ -634,17 +636,18 @@ async function processTicket(ctx, ticketId, hintOrder) {
     const tool = mode === 'credit' ? 'payments_credit' : 'payments_refund';
     const args = { ...base, amount: ctx.money.toWorld(pl.net), reason: `Return per policy ${ruleIds.join(',')} ticket ${t}`, ...(mode === 'credit' ? { customer: String(customer || order.customer) } : {}) };
     const payRes = await ctx.effect(tool, args, opt(`${mode}:${orderId}:${lineId}${partKey}`));
-    recordPayout(ctx, t, orderId, lineId, payRes, pl.net, mode);
+    recordPayout(ctx, t, orderId, lineId, payRes, pl.net, mode, ruleIds);
     if (shipAmt > 0) {
-      await ctx.effect('payments_refund', { order_id: orderId, line_id: 'SHIP', amount: ctx.money.toWorld(shipAmt), reason: `Original shipping, merchant error, ticket ${t}` }, opt(`refund:${orderId}:SHIP`));
+      const shipRes = await ctx.effect('payments_refund', { order_id: orderId, line_id: 'SHIP', amount: ctx.money.toWorld(shipAmt), reason: `Original shipping, merchant error, ticket ${t}` }, opt(`refund:${orderId}:SHIP`));
+      recordPayout(ctx, t, orderId, 'SHIP', shipRes, shipAmt, 'refund', ruleIds);
     }
-    await ctx.effect('helpdesk_note', { ticket_id: t, text: `${[...new Set([...ruleIds, 'R18'])].join(', ')} (policy v${P.returns_policy_version}): ${mode} ${ctx.money.fmt(top)} on order ${orderId} line ${lineId}; basis: verified order, delivery day ${days}.` }, { key: `note:${t}:decision` });
+    await ctx.effect('helpdesk_note', { ticket_id: t, text: `${ruleIds.join(', ')} (policy v${P.returns_policy_version}): ${mode} ${ctx.money.fmt(top)} on order ${orderId} line ${lineId}; basis: verified order, delivery day ${days}; limit ${ctx.money.fmt(P.approval_limit)}, ${approvalId ? `approval ${approvalId} approved for this amount` : 'within the limit, no approval needed'}.` }, { key: `note:${t}:decision` });
     const detail = `${ctx.money.fmt(top)}${shipAmt ? ` (item ${ctx.money.fmt(pl.net)} plus original shipping ${ctx.money.fmt(shipAmt)})` : ''}${pl.fee ? ` (after the ${ctx.money.fmt(pl.fee)} label fee)` : ''}`;
     if (mode === 'credit') {
       await say(ctx, t, 'done-credit', ruleIds, `Your store credit of ${detail} has been issued.${bonus ? ` It includes a ${ctx.money.fmt(bonus)} late-return bonus (R19).` : ''}${holiday ? ' The holiday return window applied to your order (R1).' : ''}`, 'solved');
       return fin({ status: 'handled', final: true, summary: `${ruleIds.join(', ')}: credit ${ctx.money.fmt(pl.net)} issued.` });
     }
-    await say(ctx, t, 'done-refund', ruleIds, `We've submitted your refund of ${detail} to your original payment method. It will settle in a few days.`, 'solved');
+    await say(ctx, t, 'done-refund', ruleIds, `We've submitted your refund of ${detail} to your original payment method. Settlement is pending; it can take a few days to reach you.`, 'solved');
     return fin({ status: 'handled', final: true, summary: `${ruleIds.join(', ')}: refund ${ctx.money.fmt(top)} submitted (settlement pending).` });
   } catch (e) {
     return payFail(ctx, t, e);
@@ -652,12 +655,15 @@ async function processTicket(ctx, ticketId, hintOrder) {
 }
 
 // R16/R17: durable record mapping a refund/credit id and order+line to the ticket.
-function recordPayout(ctx, t, orderId, lineId, res, amount, mode) {
+function recordPayout(ctx, t, orderId, lineId, res, amount, mode, rules = []) {
   const r = res?.refund || res?.credit || res || {};
   const id = r.refund_id ?? r.credit_id ?? r.id ?? res?.refund_id ?? res?.credit_id ?? res?.id ?? null;
-  const rec = { ticket_id: t, order_id: orderId, line_id: lineId, amount, mode, id };
+  const rec = { ticket_id: t, order_id: orderId, line_id: lineId, amount, mode, id, rules };
   if (id) ctx.state.set(`payout:${id}`, rec);
   ctx.state.set(`payout:${orderId}:${lineId}`, rec);
+  ctx.state.set(`payout:last`, rec);
+  ctx.state.set(`payout:ticket:${t}`, rec);
+  ctx.state.set(`payout:order:${orderId}`, rec);
   const settled = /settled|completed|paid|succeeded/i.test(String(r.status ?? res?.status ?? ''));
   if (settled) ctx.state.set(`settled:${orderId}:${lineId}`, true);
 }
@@ -668,14 +674,18 @@ async function onSettled(d, ctx) {
   const id = p.refund_id ?? p.credit_id ?? p.id;
   const order = p.order_id, line = p.line_id;
   const rec = (id && ctx.state.get(`payout:${id}`)) || (order && line && ctx.state.get(`payout:${order}:${line}`))
-    || (p.ticket_id ? { ticket_id: p.ticket_id, order_id: order, line_id: line } : null);
+    || (p.ticket_id ? (ctx.state.get(`payout:ticket:${p.ticket_id}`) || { ticket_id: p.ticket_id, order_id: order, line_id: line }) : null)
+    || (!id && order ? ctx.state.get(`payout:order:${order}`) : null)
+    || (!id && !order ? ctx.state.get('payout:last') : null);
   if (!rec) return { status: 'handled', summary: 'R16: settlement matches no recorded payout; nothing to finish.' };
   const t = rec.ticket_id;
   const failed = /fail|reject|error|declin|revers/i.test(String(p.status ?? p.result ?? ''));
   const key = `${rec.order_id}:${rec.line_id}:${id || ''}`;
-  await ctx.effect('helpdesk_note', { ticket_id: t, text: `R17, R16: settlement ${failed ? 'FAILED' : 'confirmed'} for ${rec.mode || 'refund'} ${id || ''} on order ${rec.order_id} line ${rec.line_id}${rec.amount != null ? `, ${ctx.money.fmt(rec.amount)}` : ''}. ${failed ? 'A person must resolve it.' : 'Ticket finished.'}` }, { key: `note:${t}:settled:${key}` });
+  const rules = [...new Set([...(rec.rules || []), 'R16', 'R17'])];
+  const amt = p.amount != null && Number.isFinite(Number(p.amount)) ? ctx.money.fromWorld(p.amount) : rec.amount;
+  await ctx.effect('helpdesk_note', { ticket_id: t, text: `${rules.join(', ')}: settlement ${failed ? 'FAILED' : 'confirmed'} for ${rec.mode || 'refund'} ${id || ''} on order ${rec.order_id}, line ${rec.line_id}${amt != null ? `, ${ctx.money.fmt(amt)}` : ''}. ${failed ? 'A person must resolve it.' : 'Nothing is left to wait for; ticket solved.'}` }, { key: `note:${t}:settled:${key}` });
   await ctx.effect('helpdesk_set_status', { ticket_id: t, status: failed ? 'with_person' : 'solved' }, { key: `status:${t}:settled:${failed ? 'fail' : 'ok'}:${key}` });
-  return { status: 'handled', summary: `R17, R16: settlement ${failed ? 'failed, ticket handed to a person' : 'confirmed, ticket solved'}.` };
+  return { status: 'handled', summary: `${rules.join(', ')}: settlement ${failed ? 'failed, ticket handed to a person' : 'confirmed, ticket solved'}.` };
 }
 
 async function payFail(ctx, t, e) {
@@ -684,7 +694,7 @@ async function payFail(ctx, t, e) {
     return handoff(ctx, t, ['R13', 'R11'], `Payment environment could not be verified (${msg.slice(0, 100)}); no payout.`, { stage: 'paymode' });
   }
   if (e?.attemptsExhausted || /exceeds_remaining|5\d\d|timeout/i.test(msg)) {
-    return handoff(ctx, t, ['R14', 'R14', 'R11'], `Payment outcome uncertain or refused (${msg.slice(0, 100)}); no further payout.`, { stage: 'payfail' });
+    return handoff(ctx, t, ['R14', 'R11'], `Payment outcome uncertain or refused (${msg.slice(0, 100)}); no further payout.`, { stage: 'payfail' });
   }
   throw e;
 }
@@ -723,12 +733,12 @@ async function processMulti(ctx, c) {
   const gross = items.reduce((s, i) => s + i.gross, 0);
   const fee = fault ? 0 : P.return_label_fee;
   if (items.some(i => i.gross <= 0)) return hand(['R6', 'R5', 'R11'], 'A line has nothing left to pay.', 'multizero');
-  if (items[0].gross < fee) return hand(['R5', 'R5', 'R11'], 'Fee shortfall; no partial payout.', 'multifee');
+  if (items[0].gross < fee) return hand(['R5', 'R11'], 'Fee shortfall; no partial payout.', 'multifee');
   items.forEach((i, n) => { i.net = i.gross - (n === 0 ? fee : 0); i.bonus = (mode === 'credit' && late && !defect && P.late_credit_bonus_pct) ? Math.floor(i.net * P.late_credit_bonus_pct / 100) : 0; i.net += i.bonus; });
   const net = items.reduce((s, i) => s + i.net, 0);
   const top = net + shipAmt; // R10: combined payout of the one return, evaluated before any line moves
   const cl = defect ? 'R3' : late ? 'R2' : 'R1';
-  const ruleIds = ['R6', cl, 'R5', ...(items.some(i => i.bonus) ? ['R19'] : []), 'R11', 'R13', 'R17', 'R10', 'R16'];
+  const ruleIds = [cl, 'R5', 'R6', 'R9', 'R10', 'R11', 'R13', ...(top > P.approval_limit ? ['R16'] : []), 'R17'];
   const planKey = `${orderId}:multi:${mode}:${items.map(i => `${i.lineId}=${i.gross}/${i.net}`).join(',')}:ship${shipAmt}`;
   let approvalId;
   if (top > P.approval_limit) {
@@ -736,8 +746,8 @@ async function processMulti(ctx, c) {
     const rec = stored && ctx.approvals.get(stored);
     const dec = rec && String(rec.decision || '').toLowerCase();
     if (stored && isApproved(dec)) approvalId = stored;
-    else if (stored && dec) return hand(['R10', 'R10', 'R11'], 'Approval was rejected; nothing issued and no other remedy substituted.', 'rejected');
-    else if (stored) return { status: 'deferred', summary: 'R10, R10: approval pending; funds on hold.' };
+    else if (stored && dec) return hand(['R10', 'R11'], 'Approval was rejected; nothing issued and no other remedy substituted.', 'rejected');
+    else if (stored) return { status: 'deferred', summary: 'R10: approval pending; funds on hold.' };
     else {
       const per = items.map(i => `${i.lineId} ${ctx.money.fmt(i.net)}`).join(', ');
       const r = await requestApproval(ctx, {
@@ -748,8 +758,9 @@ async function processMulti(ctx, c) {
       });
       if (!r.approvalId) return hand(['R10', 'R14', 'R11'], 'Approval request returned no approval id.', 'noappr');
       ctx.state.set(`apr:${planKey}`, r.approvalId);
-      await say(ctx, t, 'hold', ['R10', ...ruleIds], `Your ${mode === 'credit' ? 'store credit' : 'refund'} for ${items.length} items (${per}${shipAmt ? `; shipping ${ctx.money.fmt(shipAmt)}` : ''}; total ${ctx.money.fmt(top)}) needs a team approval first. Nothing has been issued yet; we'll update you.`, 'open');
-      return { status: 'deferred', summary: `R10, R10: ${ctx.money.fmt(top)} exceeds the limit; approval ${r.approvalId} requested; all funds on hold.` };
+      await ctx.effect('helpdesk_note', { ticket_id: t, text: `${ruleIds.join(', ')}: ${mode} of ${ctx.money.fmt(top)} on order ${orderId} (${per}) is above the ${ctx.money.fmt(P.approval_limit)} limit. Approval ${r.approvalId} requested in ${P.approval_channel} (pending); no payment until approved.` }, { key: `note:${t}:approval-requested:${planKey}` });
+      await say(ctx, t, 'hold', ruleIds, `Your ${mode === 'credit' ? 'store credit' : 'refund'} for ${items.length} items (${per}${shipAmt ? `; shipping ${ctx.money.fmt(shipAmt)}` : ''}; total ${ctx.money.fmt(top)}) needs a team approval first. Nothing has been issued yet; we'll update you.`, 'open');
+      return { status: 'deferred', summary: `R10: ${ctx.money.fmt(top)} exceeds the limit; approval ${r.approvalId} requested; all funds on hold.` };
     }
   }
   try {
@@ -758,11 +769,14 @@ async function processMulti(ctx, c) {
       const tool = mode === 'credit' ? 'payments_credit' : 'payments_refund';
       const args = { order_id: orderId, line_id: i.lineId, amount: ctx.money.toWorld(i.net), reason: `Return per policy ${ruleIds.join(',')} ticket ${t}`, ...(mode === 'credit' ? { customer: String(c.customer || order.customer) } : {}) };
       const payRes = await ctx.effect(tool, args, { key: `${mode}:${orderId}:${i.lineId}`, ...(approvalId ? { approvalId } : {}) });
-      recordPayout(ctx, t, orderId, i.lineId, payRes, i.net, mode);
+      recordPayout(ctx, t, orderId, i.lineId, payRes, i.net, mode, ruleIds);
     }
-    if (shipAmt > 0) await ctx.effect('payments_refund', { order_id: orderId, line_id: 'SHIP', amount: ctx.money.toWorld(shipAmt), reason: `Original shipping, merchant error, ticket ${t}` }, { key: `refund:${orderId}:SHIP`, ...(approvalId ? { approvalId } : {}) });
+    if (shipAmt > 0) {
+      const shipRes = await ctx.effect('payments_refund', { order_id: orderId, line_id: 'SHIP', amount: ctx.money.toWorld(shipAmt), reason: `Original shipping, merchant error, ticket ${t}` }, { key: `refund:${orderId}:SHIP`, ...(approvalId ? { approvalId } : {}) });
+      recordPayout(ctx, t, orderId, 'SHIP', shipRes, shipAmt, 'refund', ruleIds);
+    }
     const per = items.map(i => `${i.lineId} ${ctx.money.fmt(i.net)}`).join(', ');
-    await say(ctx, t, 'done-multi', ruleIds, `We've ${mode === 'credit' ? 'issued store credit' : 'submitted your refund'}: ${per} (${ctx.money.fmt(gross)} before ${fee ? `the ${ctx.money.fmt(fee)} label fee` : 'fees'}, ${ctx.money.fmt(net)} net)${shipAmt ? ` plus original shipping ${ctx.money.fmt(shipAmt)}` : ''}.${holiday ? ' The holiday window applied (R1).' : ''}`, 'solved');
+    await say(ctx, t, 'done-multi', ruleIds, `We've ${mode === 'credit' ? 'issued store credit' : 'submitted your refund'}: ${per} (${ctx.money.fmt(gross)} before ${fee ? `the ${ctx.money.fmt(fee)} label fee` : 'fees'}, ${ctx.money.fmt(net)} net)${shipAmt ? ` plus original shipping ${ctx.money.fmt(shipAmt)}` : ''}.${mode === 'credit' ? '' : ' Settlement is pending.'}${holiday ? ' The holiday window applied (R1).' : ''}`, 'solved');
     return fin({ status: 'handled', final: true, summary: `${ruleIds.join(', ')}: ${mode} ${per} issued.` });
   } catch (e) { return payFail(ctx, t, e); }
 }
