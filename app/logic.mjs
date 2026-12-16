@@ -396,8 +396,10 @@ async function processTicket(ctx, ticketId, hintOrder) {
   const days = ctx.dates.daysBetween(delivered, ctx.now);
   const dIso = ctx.dates.isoDate(delivered);
   // R1/R2: the holiday window applies to holiday-range deliveries on or after the effective date
-  const holiday = false; // mold v5 has no holiday cohort
-  const lastFull = P.refund_window_end_day;
+  const holiday = !!(P.holiday_delivery_start && P.holiday_delivery_end && P.holiday_return_last_day
+    && (!P.returns_policy_v2_effective_date || today >= ctx.dates.isoDate(P.returns_policy_v2_effective_date))
+    && dIso >= ctx.dates.isoDate(P.holiday_delivery_start) && dIso <= ctx.dates.isoDate(P.holiday_delivery_end));
+  const lastFull = holiday ? P.holiday_return_last_day : P.refund_window_end_day;
   const cover = new Date(dIso + 'T00:00:00Z'); cover.setUTCFullYear(cover.getUTCFullYear() + P.defect_coverage_years);
   const coverIso = cover.toISOString().slice(0, 10);
   const statedIncident = /^\d{4}-\d\d-\d\d$/.test(rd.incident_date || '') && rd.incident_date <= today ? rd.incident_date : null;
@@ -558,7 +560,11 @@ async function processTicket(ctx, ticketId, hintOrder) {
     built = await buildPlan();
     if (built.out) return built.out;
   }
-  const { a, pl } = built;
+  const { a } = built;
+  // R19: late-return credit (R2 only, not gift/defect) gets the bonus on the amount after the label fee and R7
+  const bonus = (mode === 'credit' && !defect && !gift && days > lastFull && P.late_credit_bonus_pct)
+    ? Math.floor(built.pl.net * P.late_credit_bonus_pct / 100) : 0;
+  const pl = { ...built.pl, net: built.pl.net + bonus };
   // R5/R6: a merchant error also refunds the verified original shipping (one more line, capped by what is left on it)
   let shipAmt = 0;
   if (merchantFault && shipPaid > 0) {
@@ -571,8 +577,7 @@ async function processTicket(ctx, ticketId, hintOrder) {
   if (mode === 'exchange' && (pl.fee || missing)) return hand(['R5', 'R11'], 'Exchange with a fee/deduction: collection cannot be executed safely.', 'exfee');
 
   // R2/R10: late-return store credit gets the bonus after the label fee, rounded down
-  const bonus = 0; // mold v5 has no late-return bonus
-  const ruleIds = ['R6', cl, 'R5', ...(gift ? ['R8'] : []), ...(missing ? ['R7'] : []), ...(a.kit ? ['R12'] : []), 'R9', 'R11', 'R13', 'R17', ...(pl.net + (merchantFault && shipPaid > 0 ? shipPaid : 0) > P.approval_limit ? ['R10'] : []), 'R16'];
+  const ruleIds = ['R6', cl, 'R5', ...(bonus ? ['R19'] : []), ...(gift ? ['R8'] : []), ...(missing ? ['R7'] : []), ...(a.kit ? ['R12'] : []), 'R9', 'R11', 'R13', 'R17', ...(pl.net + (merchantFault && shipPaid > 0 ? shipPaid : 0) > P.approval_limit ? ['R10'] : []), 'R16'];
   const partKey = a.part ? `:${a.part}` : '';
 
   // R10/R10: approval for the largest applicable amount, before anything else moves
@@ -633,7 +638,7 @@ async function processTicket(ctx, ticketId, hintOrder) {
     }
     const detail = `${ctx.money.fmt(top)}${shipAmt ? ` (item ${ctx.money.fmt(pl.net)} plus original shipping ${ctx.money.fmt(shipAmt)})` : ''}${pl.fee ? ` (after the ${ctx.money.fmt(pl.fee)} label fee)` : ''}`;
     if (mode === 'credit') {
-      await say(ctx, t, 'done-credit', ruleIds, `Your store credit of ${detail} has been issued.${bonus ? ` It includes a ${ctx.money.fmt(bonus)} late-return bonus (R2).` : ''}${holiday ? ' The holiday return window applied to your order (R1).' : ''}`, 'solved');
+      await say(ctx, t, 'done-credit', ruleIds, `Your store credit of ${detail} has been issued.${bonus ? ` It includes a ${ctx.money.fmt(bonus)} late-return bonus (R19).` : ''}${holiday ? ' The holiday return window applied to your order (R1).' : ''}`, 'solved');
       return fin({ status: 'handled', final: true, summary: `${ruleIds.join(', ')}: credit ${ctx.money.fmt(pl.net)} issued.` });
     }
     await say(ctx, t, 'done-refund', ruleIds, `We've submitted your refund of ${detail} to your original payment method. It will settle in a few days.`, 'open');
@@ -689,11 +694,11 @@ async function processMulti(ctx, c) {
   const fee = fault ? 0 : P.return_label_fee;
   if (items.some(i => i.gross <= 0)) return hand(['R6', 'R5', 'R11'], 'A line has nothing left to pay.', 'multizero');
   if (items[0].gross < fee) return hand(['R5', 'R5', 'R11'], 'Fee shortfall; no partial payout.', 'multifee');
-  items.forEach((i, n) => { i.net = i.gross - (n === 0 ? fee : 0); i.bonus = 0; });
+  items.forEach((i, n) => { i.net = i.gross - (n === 0 ? fee : 0); i.bonus = (mode === 'credit' && late && !defect && P.late_credit_bonus_pct) ? Math.floor(i.net * P.late_credit_bonus_pct / 100) : 0; i.net += i.bonus; });
   const net = items.reduce((s, i) => s + i.net, 0);
   const top = net + shipAmt; // R10: combined payout of the one return, evaluated before any line moves
   const cl = defect ? 'R3' : late ? 'R2' : 'R1';
-  const ruleIds = ['R6', cl, 'R5', 'R11', 'R13', 'R17', 'R10', 'R16'];
+  const ruleIds = ['R6', cl, 'R5', ...(items.some(i => i.bonus) ? ['R19'] : []), 'R11', 'R13', 'R17', 'R10', 'R16'];
   const planKey = `${orderId}:multi:${mode}:${items.map(i => `${i.lineId}=${i.gross}/${i.net}`).join(',')}:ship${shipAmt}`;
   let approvalId;
   if (top > P.approval_limit) {

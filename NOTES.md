@@ -1,11 +1,8 @@
-# Round 17 notes (mold v5, halden-order-1)
-- F-C-R12-02 (kit, wrong windscreen): the app still might ask which kit part instead of paying.
-- Added: when allocate() cannot pick a part, buildPlan makes a second ctx.read with the kit's own part list (enum of part SKUs, WHOLE_KIT, UNCLEAR) before asking the customer (R12, R16).
-- A wrong part is the part received/returned, not the one ordered (in the reader instructions).
-- Only if that read is also unsure does the app ask which part.
-- Earlier round-16 matching stays: suffix word match, "instead of/I ordered" tie-break, "just/only the X" beats whole_kit.
-- Test: tests/round16.test.mjs (second test: fallback read picks BURNER => floor(13499*6000/11000)).
-- Run tests as `node --test tests/*.test.mjs`; 41 pass.
-- Open: I never saw the check's full kit_parts list, so the cause of the ask is inferred, not confirmed.
+# Round 18 notes (mold v6, halden-change-1)
+- Holiday window: delivery Nov 15-Dec 31 (params) and ctx.now >= v2 effective date => full refund through day 45, late from day 46; else 30/31. Late end stays 60.
+- R19: late credit (not defect, not gift, not exchange) gets floor(10%) on net after fee/R7; total incl. bonus goes to approval and to payments_credit. R19 named in rules.
+- Approval limit now read from policy (150 dollars); old tests updated to 15000/15001.
+- Tests: tests/logic.test.mjs (holiday day 45/46, bonus) ; run `node --test tests/*.test.mjs`; 41 pass.
+- Open: bonus may exceed the line's remaining paid amount; payments may refuse (exceeds_remaining) -> handed off.
 - Open: gift credit amount needs staff; shipping refund with credit/exchange or multi-line is handed off.
-- Open: approval compares total payout (item + shipping); refund.settled only acknowledged.
+- Open: refund.settled only acknowledged.

@@ -35,15 +35,15 @@ test('wrong item refunds original shipping on its own line', async () => {
 });
 
 test('exactly at the limit pays; one cent above asks approval with the ticket as subject', async () => {
-  let w = mk('Wrong tent arrived instead of the one I ordered. Still in the box.', 25000);
+  let w = mk('Wrong tent arrived instead of the one I ordered. Still in the box.', 15000);
   await run(w, [t]);
-  assert.equal(w.effects.find(e => e.tool === 'payments_refund').args.amount, 25000);
-  w = mk('Wrong tent arrived instead of the one I ordered. Still in the box.', 25001);
+  assert.equal(w.effects.find(e => e.tool === 'payments_refund').args.amount, 15000);
+  w = mk('Wrong tent arrived instead of the one I ordered. Still in the box.', 15001);
   const { outputs } = await run(w, [t, { ...t, request_id: 'x' }]);
   assert.deepEqual(outputs.map(o => o.status), ['deferred', 'deferred']);
   const reqs = w.effects.filter(e => e.tool === 'teamchat_request_approval');
   assert.equal(reqs.length, 1);
-  assert.equal(reqs[0].args.amount, 25001);
+  assert.equal(reqs[0].args.amount, 15001);
   assert.equal(reqs[0].args.subject, 'T1');
   assert.ok(!w.effects.some(e => e.tool === 'payments_refund'));
 });
@@ -55,7 +55,7 @@ test('day 30 is inside the standard window with no remedy named: refund by defau
 });
 
 test('day 31 offers credit or exchange only', async () => {
-  const w = mk('Please take back this tent, never used, still boxed.', 10000, 0, '2026-11-15');
+  const w = mk('Please take back this tent, never used, still boxed.', 10000, 0, '2026-11-14');
   await run(w, [t]);
   assert.ok(!w.effects.some(e => e.tool === 'payments_refund' || e.tool === 'payments_credit'));
   assert.ok(w.effects.some(e => e.tool === 'helpdesk_reply' && /credit/i.test(e.args.text)));
