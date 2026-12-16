@@ -78,7 +78,7 @@ test('helpdesk 503 three times: stop, note, no further automatic attempts', asyn
   let n = 0;
   const w = fakeWorld({ helpdesk_get_ticket: () => { n++; throw new Error('helpdesk_get_ticket: 503 Service Unavailable'); } });
   await run(w, [tk('T', 'O'), tk('T', 'O')]);
-  assert.ok(n <= policy.parameters.helpdesk_attempt_limit, `calls ${n}`);
+  assert.ok(n <= policy.parameters.helpdesk_retry_max, `calls ${n}`);
   assert.ok(w.effects.some(e => e.tool === 'helpdesk_note'));
   assert.ok(!w.effects.some(e => e.tool === 'helpdesk_reply' || /refund|credit/.test(e.tool)));
 });

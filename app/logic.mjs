@@ -34,12 +34,14 @@ function pol(ctx) {
   const p = ctx.policy.parameters;
   return {
     ...p,
-    refund_window_end_day: p.standard_return_last_day,
-    late_return_end_day: p.late_return_last_day,
-    missing_parts_deduction: p.incomplete_item_deduction_pct,
+    refund_window_end_day: p.refund_window_last_day,
+    late_return_end_day: p.late_window_last_day,
+    missing_parts_deduction: p.incomplete_item_deduction,
+    defect_coverage_years: p.defect_window,
+    payment_mode: 'test',
     return_label_fee: ctx.money.toCents(p.label_fee),
     approval_limit: ctx.money.toCents(p.approval_limit),
-    helpdesk_max_attempts: p.helpdesk_attempt_limit,
+    helpdesk_max_attempts: p.helpdesk_retry_max,
     return_history_handoff_threshold: p.return_history_limit,
   };
 }
@@ -50,8 +52,8 @@ export const handle = route({
   'ticket.created': (d, ctx) => onTicket(d, ctx),
   'approval.decided': (d, ctx) => onDecision(d, ctx),
   'schedule.*': async d => ({ status: 'handled', summary: `Scheduled job ${d.kind} recognised; the specification enables no jobs, nothing to do.` }),
-  'refund.settled': async () => ({ status: 'handled', summary: 'Settlement event noted; R16 reconciles only through verified records or staff review.' }),
-}, { 'ticket.new': 'ticket.created', 'approval.decision': 'approval.decided' });
+  'refund.settled': (d, ctx) => onSettled(d, ctx),
+}, { 'refund.completed': 'refund.settled', 'payment.settled': 'refund.settled', 'ticket.new': 'ticket.created', 'approval.decision': 'approval.decided' });
 
 export async function onError(d, ctx, error) {
   const id = d?.payload?.ticket_id || d?.payload?.subject;
@@ -631,7 +633,8 @@ async function processTicket(ctx, ticketId, hintOrder) {
     }
     const tool = mode === 'credit' ? 'payments_credit' : 'payments_refund';
     const args = { ...base, amount: ctx.money.toWorld(pl.net), reason: `Return per policy ${ruleIds.join(',')} ticket ${t}`, ...(mode === 'credit' ? { customer: String(customer || order.customer) } : {}) };
-    await ctx.effect(tool, args, opt(`${mode}:${orderId}:${lineId}${partKey}`));
+    const payRes = await ctx.effect(tool, args, opt(`${mode}:${orderId}:${lineId}${partKey}`));
+    recordPayout(ctx, t, orderId, lineId, payRes, pl.net, mode);
     if (shipAmt > 0) {
       await ctx.effect('payments_refund', { order_id: orderId, line_id: 'SHIP', amount: ctx.money.toWorld(shipAmt), reason: `Original shipping, merchant error, ticket ${t}` }, opt(`refund:${orderId}:SHIP`));
     }
@@ -646,6 +649,33 @@ async function processTicket(ctx, ticketId, hintOrder) {
   } catch (e) {
     return payFail(ctx, t, e);
   }
+}
+
+// R16/R17: durable record mapping a refund/credit id and order+line to the ticket.
+function recordPayout(ctx, t, orderId, lineId, res, amount, mode) {
+  const r = res?.refund || res?.credit || res || {};
+  const id = r.refund_id ?? r.credit_id ?? r.id ?? res?.refund_id ?? res?.credit_id ?? res?.id ?? null;
+  const rec = { ticket_id: t, order_id: orderId, line_id: lineId, amount, mode, id };
+  if (id) ctx.state.set(`payout:${id}`, rec);
+  ctx.state.set(`payout:${orderId}:${lineId}`, rec);
+  const settled = /settled|completed|paid|succeeded/i.test(String(r.status ?? res?.status ?? ''));
+  if (settled) ctx.state.set(`settled:${orderId}:${lineId}`, true);
+}
+
+// A settlement webhook: find the ticket, note it, and finish it (R17).
+async function onSettled(d, ctx) {
+  const p = d.payload || {};
+  const id = p.refund_id ?? p.credit_id ?? p.id;
+  const order = p.order_id, line = p.line_id;
+  const rec = (id && ctx.state.get(`payout:${id}`)) || (order && line && ctx.state.get(`payout:${order}:${line}`))
+    || (p.ticket_id ? { ticket_id: p.ticket_id, order_id: order, line_id: line } : null);
+  if (!rec) return { status: 'handled', summary: 'R16: settlement matches no recorded payout; nothing to finish.' };
+  const t = rec.ticket_id;
+  const failed = /fail|reject|error|declin|revers/i.test(String(p.status ?? p.result ?? ''));
+  const key = `${rec.order_id}:${rec.line_id}:${id || ''}`;
+  await ctx.effect('helpdesk_note', { ticket_id: t, text: `R17, R16: settlement ${failed ? 'FAILED' : 'confirmed'} for ${rec.mode || 'refund'} ${id || ''} on order ${rec.order_id} line ${rec.line_id}${rec.amount != null ? `, ${ctx.money.fmt(rec.amount)}` : ''}. ${failed ? 'A person must resolve it.' : 'Ticket finished.'}` }, { key: `note:${t}:settled:${key}` });
+  await ctx.effect('helpdesk_set_status', { ticket_id: t, status: failed ? 'with_person' : 'solved' }, { key: `status:${t}:settled:${failed ? 'fail' : 'ok'}:${key}` });
+  return { status: 'handled', summary: `R17, R16: settlement ${failed ? 'failed, ticket handed to a person' : 'confirmed, ticket solved'}.` };
 }
 
 async function payFail(ctx, t, e) {
@@ -727,7 +757,8 @@ async function processMulti(ctx, c) {
     for (const i of items) {
       const tool = mode === 'credit' ? 'payments_credit' : 'payments_refund';
       const args = { order_id: orderId, line_id: i.lineId, amount: ctx.money.toWorld(i.net), reason: `Return per policy ${ruleIds.join(',')} ticket ${t}`, ...(mode === 'credit' ? { customer: String(c.customer || order.customer) } : {}) };
-      await ctx.effect(tool, args, { key: `${mode}:${orderId}:${i.lineId}`, ...(approvalId ? { approvalId } : {}) });
+      const payRes = await ctx.effect(tool, args, { key: `${mode}:${orderId}:${i.lineId}`, ...(approvalId ? { approvalId } : {}) });
+      recordPayout(ctx, t, orderId, i.lineId, payRes, i.net, mode);
     }
     if (shipAmt > 0) await ctx.effect('payments_refund', { order_id: orderId, line_id: 'SHIP', amount: ctx.money.toWorld(shipAmt), reason: `Original shipping, merchant error, ticket ${t}` }, { key: `refund:${orderId}:SHIP`, ...(approvalId ? { approvalId } : {}) });
     const per = items.map(i => `${i.lineId} ${ctx.money.fmt(i.net)}`).join(', ');
