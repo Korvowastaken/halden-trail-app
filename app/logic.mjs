@@ -635,12 +635,13 @@ async function processTicket(ctx, ticketId, hintOrder) {
     if (shipAmt > 0) {
       await ctx.effect('payments_refund', { order_id: orderId, line_id: 'SHIP', amount: ctx.money.toWorld(shipAmt), reason: `Original shipping, merchant error, ticket ${t}` }, opt(`refund:${orderId}:SHIP`));
     }
+    await ctx.effect('helpdesk_note', { ticket_id: t, text: `${[...new Set([...ruleIds, 'R18'])].join(', ')} (policy v${P.returns_policy_version}): ${mode} ${ctx.money.fmt(top)} on order ${orderId} line ${lineId}; basis: verified order, delivery day ${days}.` }, { key: `note:${t}:decision` });
     const detail = `${ctx.money.fmt(top)}${shipAmt ? ` (item ${ctx.money.fmt(pl.net)} plus original shipping ${ctx.money.fmt(shipAmt)})` : ''}${pl.fee ? ` (after the ${ctx.money.fmt(pl.fee)} label fee)` : ''}`;
     if (mode === 'credit') {
       await say(ctx, t, 'done-credit', ruleIds, `Your store credit of ${detail} has been issued.${bonus ? ` It includes a ${ctx.money.fmt(bonus)} late-return bonus (R19).` : ''}${holiday ? ' The holiday return window applied to your order (R1).' : ''}`, 'solved');
       return fin({ status: 'handled', final: true, summary: `${ruleIds.join(', ')}: credit ${ctx.money.fmt(pl.net)} issued.` });
     }
-    await say(ctx, t, 'done-refund', ruleIds, `We've submitted your refund of ${detail} to your original payment method. It will settle in a few days.`, 'open');
+    await say(ctx, t, 'done-refund', ruleIds, `We've submitted your refund of ${detail} to your original payment method. It will settle in a few days.`, 'solved');
     return fin({ status: 'handled', final: true, summary: `${ruleIds.join(', ')}: refund ${ctx.money.fmt(top)} submitted (settlement pending).` });
   } catch (e) {
     return payFail(ctx, t, e);
@@ -730,7 +731,7 @@ async function processMulti(ctx, c) {
     }
     if (shipAmt > 0) await ctx.effect('payments_refund', { order_id: orderId, line_id: 'SHIP', amount: ctx.money.toWorld(shipAmt), reason: `Original shipping, merchant error, ticket ${t}` }, { key: `refund:${orderId}:SHIP`, ...(approvalId ? { approvalId } : {}) });
     const per = items.map(i => `${i.lineId} ${ctx.money.fmt(i.net)}`).join(', ');
-    await say(ctx, t, 'done-multi', ruleIds, `We've ${mode === 'credit' ? 'issued store credit' : 'submitted your refund'}: ${per} (${ctx.money.fmt(gross)} before ${fee ? `the ${ctx.money.fmt(fee)} label fee` : 'fees'}, ${ctx.money.fmt(net)} net)${shipAmt ? ` plus original shipping ${ctx.money.fmt(shipAmt)}` : ''}.${holiday ? ' The holiday window applied (R1).' : ''}`, mode === 'credit' ? 'solved' : 'open');
+    await say(ctx, t, 'done-multi', ruleIds, `We've ${mode === 'credit' ? 'issued store credit' : 'submitted your refund'}: ${per} (${ctx.money.fmt(gross)} before ${fee ? `the ${ctx.money.fmt(fee)} label fee` : 'fees'}, ${ctx.money.fmt(net)} net)${shipAmt ? ` plus original shipping ${ctx.money.fmt(shipAmt)}` : ''}.${holiday ? ' The holiday window applied (R1).' : ''}`, 'solved');
     return fin({ status: 'handled', final: true, summary: `${ruleIds.join(', ')}: ${mode} ${per} issued.` });
   } catch (e) { return payFail(ctx, t, e); }
 }
