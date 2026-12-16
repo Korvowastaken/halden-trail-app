@@ -139,6 +139,10 @@ function fillGaps(r, text) {
     if (arrivalDamage.test(x)) out.reason = 'damaged';
     else if (wrong.test(x) && !/\bi (ordered|bought|picked|chose) the wrong\b/.test(x)) out.reason = 'wrong_item';
   }
+  // "I bought/ordered the wrong size" is the customer's own mistake, not a Halden Trail error (R5), whatever the reader says
+  const ownMistake = /\bi (ordered|bought|picked|chose|selected|purchased|got|grabbed) (the |a |an )?wrong\b|\bwrong (size|colou?r) for me\b|\bordered the wrong\b/.test(x);
+  const sellerCue = /\byou (sent|shipped|gave|packed|mailed)\b|\b(sent|shipped|packed) me\b|\binstead of\b|\barrived with\b|\bcame with the wrong\b|\b(received|got) the wrong\b|\bwarehouse\b|\bmix-?up\b|\bmixed up\b/.test(x);
+  if (out.reason === 'wrong_item' && ownMistake && !sellerCue) out.reason = 'changed_mind';
   if (out.reason === 'damaged' && (!out.condition || out.condition === 'unknown')) out.condition = 'unused';
   if (!out.remedy || out.remedy === 'none') {
     if (!/\b(if i|would i|could i|can i|am i able)\b/.test(x)) {
@@ -485,7 +489,7 @@ async function processTicket(ctx, ticketId, hintOrder) {
     }
     const mm = days <= lastFull ? (gift ? 'credit' : rd.remedy === 'credit' ? 'credit' : 'refund') : (gift || rd.remedy === 'credit' ? 'credit' : null);
     if (!mm) { await say(ctx, t, 'ask-remedy', ['R1', 'R2', 'R15', 'R17'], days <= lastFull ? 'You can have a full refund or store credit for these items. Which would you like?' : `Your return is past ${lastFull} days, so we can offer store credit (no cash refund). Would you like store credit?`, 'waiting_on_customer'); return { status: 'handled', summary: 'R1, R2, R16: asked for remedy choice for several items.' }; }
-    return processMulti(ctx, { t, order, orderId, multi, mode: mm, late: days > lastFull, missing, rd, text, hand, fin, holiday, customer, days, lastFull, merchantFault });
+    return processMulti(ctx, { t, order, orderId, multi, mode: mm, late: days > lastFull, missing, rd, text, hand, fin, holiday, customer, days, lastFull, merchantFault, gift });
   }
 
   const shipLine = (order.lines || []).find(l => String(pick(l, 'line_id', 'id')).toUpperCase() === 'SHIP');
@@ -579,7 +583,7 @@ async function processTicket(ctx, ticketId, hintOrder) {
   // R5/R6: a merchant error also refunds the verified original shipping (one more line, capped by what is left on it)
   let shipAmt = 0;
   if (merchantFault && shipPaid > 0) {
-    if (mode !== 'refund') return hand(['R5', 'R8', 'R11'], `Shipping refund of ${ctx.money.fmt(shipPaid)} conflicts with a ${mode} remedy; handed over.`, 'ship');
+    if (mode === 'exchange' || (mode === 'credit' && gift)) return hand(['R5', 'R8', 'R11'], `Shipping refund of ${ctx.money.fmt(shipPaid)} conflicts with a ${mode} remedy; handed over.`, 'ship');
     const sRem = shipLine.remaining != null ? cents(ctx, shipLine.remaining) : shipPaid - cents(ctx, pick(shipLine, 'refunded')) - cents(ctx, pick(shipLine, 'credited'));
     shipAmt = Math.max(0, Math.min(shipPaid, sRem));
   }
@@ -734,7 +738,7 @@ async function processMulti(ctx, c) {
   // R5: merchant error refunds the original shipping (what is left on it), only as a cash refund
   let shipAmt = 0;
   if (fault && shipPaid > 0) {
-    if (mode !== 'refund') return hand(['R5', 'R8', 'R11'], 'Shipping refund conflicts with a credit remedy; handed over.', 'ship');
+    if (mode === 'exchange' || (mode === 'credit' && c.gift)) return hand(['R5', 'R8', 'R11'], 'Shipping refund conflicts with a credit remedy; handed over.', 'ship');
     const sRem = shipLine.remaining != null ? cents(ctx, shipLine.remaining) : shipPaid - cents(ctx, pick(shipLine, 'refunded')) - cents(ctx, pick(shipLine, 'credited'));
     shipAmt = Math.max(0, Math.min(shipPaid, sRem));
   }
