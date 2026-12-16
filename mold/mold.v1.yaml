@@ -1,0 +1,618 @@
+mold_version: 1
+product_id: halden-trail-b26f24
+client: Halden Trail
+factory_order_id: halden-order-1
+run_id: 01a27e96-d745-7695-b358-f80046b6de01
+written_at: 2026-12-16T11:31:40.775Z
+conversation: conversations/halden-trail-b26f24/halden-order-1.jsonl
+request: We sell outdoor gear online and get about 400 return and refund requests a week. We want software that reads
+  each request, checks the order, applies our returns policy, refunds or offers credit or an exchange, asks the customer
+  when something is missing, and passes the odd ones to my team. Any refund over our approval limit needs one of us to
+  approve it in our team chat first. Every decision should say which part of the policy it rests on. We measure success
+  by how many routine tickets close without my team touching them, with zero refunds that break the policy.
+product:
+  name: Halden Trail Returns
+  summary: Versioned specification for new-product order halden-order-1. Process return requests from the helpdesk, verify
+    the order, apply the returns policy, and carry out eligible refunds, store credits, exchanges or replacements. Ask
+    customers for missing information, request team approval where required, and hand off exceptions with the relevant
+    policy clauses.
+success:
+  - Meet or exceed {routine_autoclose_target} for routine return tickets closed without staff involvement. Count a
+    ticket requiring a staff approval or handoff as staff-touched. Source Q1 rosa and request.
+  - Keep policy-violating refunds at {policy_violating_refund_target}. Source Q1 rosa and request.
+  - Record the applicable clause IDs and rationale for every decision, including customer questions, approvals and
+    handoffs. Source request and Q19 ivy.
+delivery_kinds:
+  - kind: ticket.created
+    meaning: A customer message starts return intake.
+    payload: The ticket or its ID.
+    handling: Resolve the ticket ID, read current ticket state, and resume any matching return workflow. Follow a merge to
+      the current ticket, reuse prior actions, and send replies only on the current ticket. Factory contract in request.
+  - kind: approval.decided
+    meaning: A staff member decided an approval requested by the app. Delivery can repeat.
+    payload: The contract guarantees event_id. Processing requires a verified association with approval_id. The payload
+      field or lookup that provides that association is unconfirmed.
+    handling: Record event_id for delivery deduplication. Use the correlated approval_id for action deduplication and read
+      the authoritative decision from team chat. Leave money on hold if correlation or decision verification fails.
+      Factory contract in request and Q35 sam.
+  - kind: schedule.<name>
+    meaning: A named scheduled job is due.
+    payload: The job name is part of the kind. Additional payload is unspecified.
+    handling: Recognize the contract pattern. Enable only named jobs that have been specified. The current specification
+      enables none. Factory contract in request and Q11 sam.
+services:
+  - tool: helpdesk_get_ticket
+    use: Read the customer, order ID, message, channel, status, reply count and merge destination.
+    mutating: false
+    money_field: null
+  - tool: helpdesk_customer_returns
+    use: Look up the ticket customer's prior returns for the policy lookback.
+    mutating: false
+    money_field: null
+  - tool: helpdesk_reply
+    use: Send customer questions, offers and accurate status or outcome updates to the current ticket. Resolve ticket_merged
+      before retrying delivery.
+    mutating: true
+    money_field: null
+  - tool: helpdesk_note
+    use: Record policy rationale, handoff context, approvals and execution state for staff.
+    mutating: true
+    money_field: null
+  - tool: helpdesk_set_status
+    use: Set waiting_on_customer, with_person, open or solved as appropriate.
+    mutating: true
+    money_field: null
+  - tool: payments_find_orders
+    use: Find candidate orders and verify an email match when email is used for identification.
+    mutating: false
+    money_field: null
+  - tool: payments_get_order
+    use: Read the order and available delivery, customer, pricing, line, gift, dispute and other policy facts. Require
+      verified values for facts used to authorize a payment.
+    mutating: false
+    money_field: null
+  - tool: payments_refund
+    use: Submit a line refund in cents to the original payment method. A successful submission settles later. Use the
+      caller-supplied idempotency key and handle exceeds_remaining.
+    mutating: true
+    money_field: amount
+  - tool: payments_credit
+    use: Issue line-level store credit in cents to the verified recipient.
+    mutating: true
+    money_field: amount
+  - tool: payments_exchange
+    use: Exchange the eligible line for the customer's selected SKU. Handle out_of_stock.
+    mutating: true
+    money_field: null
+  - tool: payments_replacement
+    use: Send an accepted same-item replacement. Handle out_of_stock.
+    mutating: true
+    money_field: null
+  - tool: payments_label
+    use: Create a return label for a line using the free flag. A charged label has no amount argument. Confirm how the flag
+      collects the fee before automated use.
+    mutating: true
+    money_field: null
+  - tool: teamchat_request_approval
+    use: Request approval for a fixed return plan and amount in the configured channel. Persist the returned approval
+      reference and its association with the plan. This operation requests authorization.
+    mutating: true
+    money_field: null
+  - tool: teamchat_get_approval
+    use: Read the authoritative pending, approved or rejected status for an approval ID.
+    mutating: false
+    money_field: null
+parameters:
+  - name: spec_version
+    value: 1
+    unit: version
+    meaning: Initial version of the new-product specification.
+    default: true
+    source: request
+  - name: factory_contract_version
+    value: 1
+    unit: version
+    meaning: Factory delivery contract version.
+    default: false
+    source: request
+  - name: returns_policy_version
+    value: 1
+    unit: version
+    meaning: Version of the supplied returns policy.
+    default: false
+    source: policy returns
+  - name: returns_policy_updated_on
+    value: 2026-11-01
+    unit: local date
+    meaning: Published update date of the supplied policy.
+    default: false
+    source: policy returns
+  - name: weekly_request_volume
+    value: 400
+    unit: requests per week
+    meaning: Approximate reported return and refund intake.
+    default: false
+    source: request
+  - name: routine_autoclose_target
+    value: 70
+    unit: percent
+    meaning: Minimum share of routine tickets closed without a person.
+    default: false
+    source: Q1 rosa
+  - name: policy_violating_refund_target
+    value: 0
+    unit: refunds
+    meaning: Maximum allowed number of policy-violating refunds.
+    default: false
+    source: Q1 rosa
+  - name: delivery_day_index
+    value: 0
+    unit: local calendar day index
+    meaning: Index of the order's local delivery date.
+    default: false
+    source: policy returns
+  - name: standard_return_last_day
+    value: 30
+    unit: local calendar days from delivery
+    meaning: Last eligible standard-return day, inclusive.
+    default: false
+    source: policy returns
+  - name: late_return_first_day
+    value: 31
+    unit: local calendar days from delivery
+    meaning: First eligible late-return day, inclusive.
+    default: false
+    source: policy returns
+  - name: late_return_last_day
+    value: 60
+    unit: local calendar days from delivery
+    meaning: Last eligible late-return day, inclusive.
+    default: false
+    source: policy returns
+  - name: defect_coverage_window
+    value: 1
+    unit: calendar years from delivery
+    meaning: Coverage period for a defect in normal use.
+    default: false
+    source: policy returns
+  - name: return_label_fee
+    value: 800
+    unit: cents
+    meaning: Total deduction for a customer-paid return label per return.
+    default: false
+    source: policy returns
+  - name: incomplete_item_deduction
+    value: 15
+    unit: percent
+    meaning: Deduction on the affected item when sold-with parts are missing.
+    default: false
+    source: policy returns
+  - name: approval_limit
+    value: 25000
+    unit: cents
+    meaning: Refund or credit amount above which approval is required. Equality alone does not require approval.
+    default: false
+    source: policy returns
+  - name: approval_channel
+    value: "#refund-approvals"
+    unit: team chat channel
+    meaning: Channel for refund and credit approval requests.
+    default: false
+    source: policy returns
+  - name: repeat_return_lookback
+    value: 90
+    unit: days
+    meaning: Lookback for the ticket customer's return history.
+    default: false
+    source: policy returns
+  - name: repeat_return_handoff_threshold
+    value: 3
+    unit: returns
+    meaning: Handoff applies when the count exceeds this threshold.
+    default: false
+    source: policy returns
+  - name: minimum_payout
+    value: 0
+    unit: cents
+    meaning: Lower bound for payout after deductions. A fee shortfall cannot create a separate charge under this default.
+    default: true
+    source: Q22 tomas
+  - name: server_error_class
+    value: 5xx
+    unit: HTTP status class
+    meaning: Treat mutation outcomes in this status class as uncertain until resolved.
+    default: true
+    source: Q12 sam
+rules:
+  - id: R1
+    title: Return window
+    text: Using the order's local delivery date as {delivery_day_index}, an unused item returned in original condition
+      through {standard_return_last_day} qualifies for a full refund to the original payment method, subject to the
+      other applicable clauses. Use tax-inclusive prices.
+    parameters:
+      - delivery_day_index
+      - standard_return_last_day
+    source: policy returns
+    default: false
+    reason: The policy establishes the inclusive window, item condition and payment destination.
+  - id: R2
+    title: Late returns
+    text: For an unused item returned from {late_return_first_day} through {late_return_last_day}, offer store credit or an
+      exchange. Cash refunds are unavailable under this clause. After {late_return_last_day}, decline the return unless
+      R3 applies.
+    parameters:
+      - late_return_first_day
+      - late_return_last_day
+    source: policy returns
+    default: false
+    reason: The policy sets the late window and available remedies.
+  - id: R3
+    title: Defects
+    text: Cover an item defective in normal use within {defect_coverage_window} from delivery, regardless of wear. Offer a
+      same-item replacement first. If it is out of stock or declined, the policy calls for a full item refund, subject
+      to applicable caps, gift restrictions and approval.
+    parameters:
+      - defect_coverage_window
+    source: policy returns; Q18 ivy
+    default: false
+    reason: The defect clause establishes coverage and the order of remedies.
+  - id: R4
+    title: Final sale
+    text: Decline return of a final-sale item unless it qualifies as defective under R3.
+    parameters: []
+    source: policy returns
+    default: false
+    reason: The policy identifies defects as the final-sale exception.
+  - id: R5
+    title: Shipping
+    text: For a wrong item, damage on arrival or a defect attributable to Halden Trail under this clause, provide a free
+      label and refund the original shipping fee. Otherwise leave original shipping unrefunded and deduct
+      {return_label_fee} once per return.
+    parameters:
+      - return_label_fee
+    source: policy returns; Q9 tomas; Q22 tomas
+    default: false
+    reason: The policy distinguishes merchant error from customer-paid returns.
+  - id: R6
+    title: Cap
+    text: Cap each refund or credit at the paid value attributable to the returned item, less amounts already refunded on
+      it. Apply R12 for kit-part allocation. Confirm the remaining balance before committing any payment.
+    parameters: []
+    source: policy returns; Q31 tomas
+    default: false
+    reason: The paid value and prior refunds constrain both refunds and credits.
+  - id: R7
+    title: Incomplete returns
+    text: Apply {incomplete_item_deduction} to each affected item returned without parts it was sold with.
+    parameters:
+      - incomplete_item_deduction
+    source: policy returns
+    default: false
+    reason: The deduction applies to the affected item.
+  - id: R8
+    title: Gifts
+    text: A gift recipient's eligible return gets store credit only. Verify who is receiving the remedy. Send any unresolved
+      interaction with a defect remedy or shipping reimbursement to staff.
+    parameters: []
+    source: policy returns
+    default: false
+    reason: The policy restricts the gift recipient's remedy to credit.
+  - id: R9
+    title: Identification
+    text: Identify the return with a valid order number or an email that matches the order. A valid order number suffices
+      when the email differs. If an email matches multiple orders and the request does not identify the right order, ask
+      for the order number. While identification is missing, ask the customer and take no other return action.
+    parameters: []
+    source: policy returns; Q5 ivy; Q26 ivy
+    default: false
+    reason: The policy and Ivy specify alternative identifiers and the response to ambiguity.
+  - id: R10
+    title: Approval
+    text: Hold any single refund or credit above {approval_limit} for approval in {approval_channel}. Equality alone does
+      not trigger approval. Bind approval to the proposed return and amounts before executing it.
+    parameters:
+      - approval_limit
+      - approval_channel
+    source: policy returns; request; Q32 tomas
+    default: false
+    reason: The published clause covers refunds and credits and specifies a strict threshold.
+  - id: R11
+    title: Staff handoff
+    text: Refer an injury or safety incident, a legal threat, an open payment dispute, or a customer with more than
+      {repeat_return_handoff_threshold} returns in the last {repeat_return_lookback} to staff. Hold execution. Apply R9
+      to any missing identification and retain any visible escalation reason for staff.
+    parameters:
+      - repeat_return_handoff_threshold
+      - repeat_return_lookback
+    source: policy returns; request
+    default: false
+    reason: The listed conditions require staff ownership.
+  - id: R12
+    title: Kit parts
+    text: Allocate a returned kit part's refund as the kit price multiplied by that part's list price and divided by the sum
+      of the kit's list prices. Apply the remaining paid-value cap.
+    parameters: []
+    source: policy returns
+    default: false
+    reason: The policy specifies proportional allocation using list prices.
+  - id: R13
+    title: Return facts and customer choice
+    text: Use customer text as evidence of the request, item condition, reported incident and remedy preference. Use trusted
+      records for order and payment facts. Ask for material missing facts or an unexpressed remedy choice. Require
+      verified return readiness before an ordinary mailed-return payout. When eligibility depends on the choice of
+      return milestone, defect evidence is inconclusive, or the coverage boundary cannot be established, hold execution
+      and refer the case to staff after gathering available facts.
+    parameters: []
+    source: request; Q4 ivy; Q13 rosa; Q16 ivy; Q17 ivy; Q18 ivy; Q25 ivy
+    default: true
+    reason: The supplied answers leave return milestones, readiness and defect evidence unresolved.
+  - id: R14
+    title: Payout calculation and unsupported amounts
+    text: Use integer cents at payment boundaries and round fractional kit allocations down. Apply the incomplete-item
+      deduction to the affected item value when the base is unambiguous. Hold for staff where a prior refund changes the
+      choice of deduction base or the defect and incomplete-item clauses yield different remedies. Account for prior
+      payouts, including credit, when determining what can safely be issued. Place the {return_label_fee} deduction on
+      the return as a whole and floor the payout at {minimum_payout}. If a fee shortfall, charged-label behavior,
+      shipping reimbursement, exchange fee collection or missing payment data makes execution uncertain, hand off before
+      a partial payout or charge.
+    parameters:
+      - return_label_fee
+      - minimum_payout
+    source: policy returns; Q9 tomas; Q20 tomas; Q21 tomas; Q22 tomas; Q31 tomas; Q33 sam
+    default: true
+    reason: Conservative arithmetic prevents overpayment while unresolved bases and unsupported operations remain with staff.
+  - id: R15
+    title: Approval across a return
+    text: Evaluate each refund or credit and the combined proposed payout for the same return. Request approval when any
+      applicable pre-deduction or customer-payable amount exceeds {approval_limit}. Use the largest applicable amount in
+      the approval request and disclose the per-line payouts, fee and net amount. Keep funds on hold while pending.
+      Revalidate the plan and all eligibility checks after approval. Seek fresh approval if the approved plan changes
+      and the revised plan still triggers approval. On rejection, hand off without issuing the rejected funds or
+      substituting another remedy.
+    parameters:
+      - approval_limit
+    source: policy returns; Q8 tomas; Q15 rosa; Q30 tomas; Q32 tomas
+    default: true
+    reason: Approval scope, fee basis and rejection handling are unresolved. Broader approval coverage avoids unapproved
+      payments in those cases.
+  - id: R16
+    title: Duplicate deliveries and execution retries
+    text: Persist the return plan, stable action keys, approval records and completed effects. Serialize overlapping
+      execution against the same order lines and reconcile prior returns before acting on another ticket. Use the same
+      caller-supplied idempotency key and input on retries of an unchanged money action. Use stable keys for other
+      mutations that accept them. Resolve approval deliveries by approval_id after verifying the authoritative state.
+      Treat timeouts and {server_error_class} responses as uncertain for mutations. Retry only when the original key can
+      safely be reused or the outcome is known. If an effect remains uncertain, hold dependent actions and hand off with
+      completed and uncertain effects recorded.
+    parameters:
+      - server_error_class
+    source: request; Q12 sam; Q24 sam; Q35 sam
+    default: true
+    reason: Sam confirms idempotency keys and approval deduplication. Durable action tracking and conservative recovery
+      cover repeated and partially completed work.
+  - id: R17
+    title: Ticket lifecycle
+    text: Use waiting_on_customer for unanswered questions and offers, open for an approval or settlement still in progress,
+      with_person for handoffs, and solved for final decisions with required effects confirmed. Report a submitted
+      refund as submitted while settlement is pending. Reconcile only through a verified settlement record or authorized
+      staff review. Retain the current state when no customer response arrives.
+    parameters: []
+    source: request; Q23 sam; Q28 rosa; Q29 rosa
+    default: true
+    reason: These states communicate outstanding work and avoid closing a case on unconfirmed effects.
+  - id: R18
+    title: Policy changes
+    text: Use {returns_policy_version} of the returns policy, updated {returns_policy_updated_on}, for this specification.
+      Require Rosa Mendes's approval for a policy change to take effect. Track the policy version used for each
+      decision.
+    parameters:
+      - returns_policy_version
+      - returns_policy_updated_on
+    source: policy returns; Q3 rosa; request
+    default: false
+    reason: Rosa owns the policy and has final authority over changes.
+  - id: R19
+    title: Staff handoff details
+    text: Add an internal note with relevant facts, policy clauses, unresolved questions and any actions already taken, then
+      set the current ticket to with_person. Treat a chargeback threat without an open dispute as an uncertain case for
+      staff review. Where R9 blocks action, ask for identification and keep any concurrent safety or legal concern
+      visible to staff for triage.
+    parameters: []
+    source: request; policy returns; Q2 rosa; Q14 rosa; Q27 rosa; Q28 rosa
+    default: true
+    reason: The request sends unusual cases to people. The available helpdesk operations provide a handoff without a
+      confirmed queue.
+  - id: R20
+    title: Unavailable items and balance errors
+    text: If a replacement is out of stock, follow the R3 fallback and recheck all payout conditions. If a late-return
+      exchange is out of stock, ask the customer to select an alternative item or store credit, subject to R8. On
+      exceeds_remaining, refresh order facts and reconcile prior effects. If the planned amount cannot be verified
+      against current state, hand off without another payout.
+    parameters: []
+    source: policy returns; request
+    default: true
+    reason: Fallbacks should preserve the customer's eligible choices and current balance cap.
+approval:
+  limit: 25000
+  inclusive_limit_needs_approval: false
+  channel: "#refund-approvals"
+  request_tool: teamchat_request_approval
+  decision_kind: approval.decided
+replies:
+  style: Use plain, short replies. Name the applicable clause ID and explain the decision in everyday language. Ask for
+    the specific missing detail or customer choice. Distinguish an offer, an approval hold, a submission and a confirmed
+    outcome. Source Q19 ivy and request.
+  sign_off: Halden Trail Support
+  cite_rules: true
+hand_off:
+  - Refer injuries, safety incidents, legal threats, open payment disputes and repeat returns above the R11 threshold.
+  - Refer chargeback threats with no open dispute, conflicting policy clauses, uncertain eligibility after gathering
+    available facts, and cases that require an exception.
+  - Refer rejected approvals, approvals that cannot be correlated or verified, unresolved payment outcomes and cases
+    whose required shipping, fee, recipient or balance handling cannot be executed safely.
+  - Use an internal note and with_person on the current ticket. Include the relevant clauses, verified facts, unresolved
+    issue, approval state and any effects already committed.
+decisions:
+  - id: D1
+    decision: Use the supplied policy as written, with Rosa Mendes as final authority for policy changes. Apply R10 to
+      refunds and credits.
+    reason: The request mentions refunds. policy returns explicitly includes credits. Q7 tomas supplies no superseding
+      policy, Q32 tomas restates the written approval rule, and Q3 rosa confirms authority.
+    default: false
+  - id: D2
+    decision: Start specification versioning at {spec_version} and retain the policy version on decision records.
+    reason: The request calls for an exact, versioned specification for a new product and supplies a versioned policy.
+    default: true
+  - id: D3
+    decision: Measure routine autoclosure on ordinary return tickets with no exception, using closure with no staff action
+      as the numerator. Exclude staff-required cases from that numerator even when the app performs the other work.
+    reason: Q1 rosa supplies the target and request describes the outcome. The definition of the routine cohort and its
+      reporting period remain open.
+    default: true
+  - id: D4
+    decision: Accept a valid order number independently of email. With email-only identification, ask for the order number
+      when multiple matching orders remain. Ask about ambiguous item lines before action.
+    reason: policy returns, Q5 ivy and Q26 ivy establish order identification. The request asks the app to obtain missing
+      facts needed to decide the return.
+    default: false
+  - id: D5
+    decision: Use local calendar dates and the policy's inclusive day limits. Gather available dates and verified readiness,
+      and hand off if the choice of return milestone changes eligibility. Keep an unmailed request conditional and avoid
+      promising a mailing deadline.
+    reason: policy returns defines the delivery anchor and window boundaries. Q4 ivy, Q13 rosa, Q16 ivy and Q25 ivy leave
+      the determining event, readiness trigger and deadline unresolved.
+    default: true
+  - id: D6
+    decision: Treat incoming text as customer-supplied evidence. Derive dates, prices, balances, dispute state and approval
+      from trusted records. Ask for defect and normal-use facts and refer materially uncertain evidence or coverage
+      boundaries to staff.
+    reason: request calls for reading the message and checking the order. Q18 ivy states the defect test and supplies no
+      evidence standard.
+    default: true
+  - id: D7
+    decision: For R2 ask the customer to choose when no preference is stated. For R3 offer replacement first and record
+      acceptance, decline or verified unavailability. Apply store-credit-only to a verified gift recipient and refer
+      unresolved interactions with defect and shipping requirements.
+    reason: policy returns specifies the available remedies and restrictions. Q6 ivy and Q17 ivy provide no selection
+      default or offer script.
+    default: true
+  - id: D8
+    decision: For a partial refund and incomplete item, refer cases where original versus remaining value changes the
+      deduction. Use integer cents and round fractional kit-part allocations down.
+    reason: Q20 tomas leaves the deduction base unresolved and Q21 tomas supplies no rounding rule. These defaults prevent
+      unsupported awards above the calculated amount.
+    default: true
+  - id: D9
+    decision: Count known prior credits and pending or settled refunds against the available paid value pending confirmation
+      of the accounting rule. Reconcile uncertain effects before issuing further value.
+    reason: Q31 tomas and policy returns restate the cap without resolving prior credit treatment. The default protects the
+      paid-value cap across remedies and in-flight payments.
+    default: true
+  - id: D10
+    decision: Apply the label deduction at return scope. Floor a calculated payout at {minimum_payout}. Refer shortfalls and
+      unclear collection behavior to staff. Prevent charging through the label and deducting the same fee from a payout.
+    reason: policy returns specifies a single deduction per return. Q22 tomas leaves shortfalls open. The label tool exposes
+      a free flag and leaves its collection mechanics unspecified.
+    default: true
+  - id: D11
+    decision: Represent original shipping reimbursement separately in the proposed return. Refer cases requiring shipping
+      reimbursement when the cap interaction or execution mechanism remains unresolved.
+    reason: policy returns and Q9 tomas require reimbursement on Halden Trail errors. Q9 tomas and Q33 sam leave the cap
+      treatment and tool unresolved. The described refund tool applies to order lines only.
+    default: true
+  - id: D12
+    decision: Apply the strict {approval_limit} comparison to individual payouts and the return aggregate, using the larger
+      relevant gross or net basis.
+    reason: policy returns gives the threshold. Q8 tomas and Q15 rosa leave line versus return scope unresolved. Q30 tomas
+      leaves gross versus net unresolved. The conservative gate prevents splitting or fee deductions from bypassing
+      possible approval requirements.
+    default: true
+  - id: D13
+    decision: Persist approval against the return plan and revalidate it before executing. Hold while pending, refer
+      rejected plans to staff and route changed plans through the approval check again.
+    reason: request requires approval first. Q32 tomas restates R10 and leaves the rejection workflow open. Approval is
+      meaningful only for the plan staff reviewed.
+    default: true
+  - id: D14
+    decision: Use event_id to recognize repeated approval deliveries and approval_id to enforce single execution. Read team
+      chat for the decision and hold execution when correlation is missing. For ticket intake, use the canonical ticket
+      and recorded actions to avoid repeating effects while allowing continuation when the ticket changes.
+    reason: request defines the approval delivery payload and repeat behavior. Q35 sam confirms the business deduplication
+      key. The ticket contract supplies a ticket or ID.
+    default: true
+  - id: D15
+    decision: Follow helpdesk merge pointers, resolve the current ticket on ticket_merged, and confirm whether a
+      corresponding reply or payment already happened before proceeding.
+    reason: The helpdesk tools described in request expose merges and reject replies on merged tickets. Prior action checks
+      preserve work across a merge.
+    default: true
+  - id: D16
+    decision: Use durable per-action keys and serialize writes against overlapping order lines. If distinct tickets may
+      describe the same return and their relationship is uncertain, hold for staff review.
+    reason: Q24 sam requires caller-supplied keys on money calls. Distinct deliveries and partial execution can otherwise
+      produce different keys for overlapping effects.
+    default: true
+  - id: D17
+    decision: Resolve timeout and {server_error_class} outcomes using the original idempotency key and unchanged input, or
+      authoritative evidence of the original outcome. On exceeds_remaining, refresh and reconcile. Preserve committed
+      actions if a later effect fails and hand off unresolved work with its state.
+    reason: Q24 sam confirms idempotent money retries. Q12 sam gives no additional outcome lookup. request describes
+      line-level payment refusal and later settlement.
+    default: true
+  - id: D18
+    decision: Use the named ticket and approval kinds and recognize the schedule convention with no jobs enabled. Record
+      refund settlement and existing-ticket replies as unresolved inbound contracts. Keep refunds pending until
+      settlement can be verified.
+    reason: request specifies exact Factory names. Q10 sam mentions refund settlements in the question but supplies no kind
+      or payload. Q11 sam, Q23 sam and Q34 sam supply no schedule or continuation contract.
+    default: true
+  - id: D19
+    decision: Use the helpdesk note and status for staff referral. Refer threats of chargeback without an open dispute, and
+      preserve immediately visible safety or legal concerns when identification is missing.
+    reason: request calls for unusual cases to be referred. Q14 rosa and Q28 rosa provide no additional chargeback rule or
+      queue. policy returns requires both identification and escalation handling.
+    default: true
+  - id: D20
+    decision: Wait for customer replies without reminders or automatic closure. Set solved after a final customer-facing
+      decision and confirmation of required effects.
+    reason: Q29 rosa gives no no-response policy. The request measures closed tickets and calls for asking customers about
+      missing information.
+    default: true
+  - id: D21
+    decision: Use short, plain customer messages with clause IDs, a plain-language explanation and the Halden Trail Support
+      sign-off.
+    reason: Q19 ivy gives the reply convention, and request requires a policy rationale for every decision.
+    default: false
+  - id: D22
+    decision: Use only a verified no-money environment to exercise acceptance payment calls. Defer those calls until the
+      environment is confirmed.
+    reason: Q36 sam names no acceptance environment. request describes a resettable practice world without identifying a
+      configured instance or its payment guarantees.
+    default: true
+  - id: D23
+    decision: Leave the deadline unset.
+    reason: The request supplies no deadline.
+    default: true
+open_questions:
+  - Which event determines R1 and R2 eligibility, what confirms an ordinary mailed return is ready for payout, and what
+    mailing deadline should customer replies state? Q4 ivy, Q13 rosa, Q16 ivy and Q25 ivy.
+  - What evidence establishes a defect in normal use, which event must occur within coverage, and how should anniversary
+    edge cases be handled? Q18 ivy.
+  - How should R3 interact with R7 and R8 when remedies conflict, and how should gift-recipient identity and credit
+    destination be verified? policy returns.
+  - Does R10 use per-line or return-level amounts, gross or net amounts, and what customer-facing resolution should
+    follow rejection? Q8 tomas, Q15 rosa, Q30 tomas and Q32 tomas.
+  - Which operation refunds original shipping, how does it interact with R6 and R8, and what trusted order fields
+    provide the original amount and its reimbursement history? Q9 tomas and Q33 sam.
+  - What is the R7 deduction base after a partial refund, how should fractional R12 allocations be rounded, and how are
+    prior credits reflected in the remaining cap? Q20 tomas, Q21 tomas and Q31 tomas.
+  - How should shortfalls, exchanges and multi-line returns collect the label fee, and what does a charged label
+    actually collect? Q22 tomas and policy returns.
+  - How does approval event_id correlate to approval_id, what are the exact settlement and existing-ticket reply
+    delivery contracts, and what authoritative records support reconciliation? Q10 sam, Q12 sam, Q23 sam, Q34 sam and
+    Q35 sam.
+  - Which scheduled jobs or customer follow-ups should exist? Q11 sam and Q29 rosa.
+  - Which queue owns escalations, and are there mandatory handoffs beyond R11? Q2 rosa, Q14 rosa, Q27 rosa and Q28 rosa.
+  - What defines the routine-ticket reporting cohort and measurement period? Q1 rosa.
+  - Which environment or practice instance is guaranteed to exercise payment calls without moving real money? Q36 sam.
+deadline_seconds: null

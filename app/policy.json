@@ -1,0 +1,45 @@
+{
+  "mold_version": 1,
+  "parameters": {
+    "spec_version": 1,
+    "factory_contract_version": 1,
+    "returns_policy_version": 1,
+    "returns_policy_updated_on": "2026-11-01",
+    "weekly_request_volume": 400,
+    "routine_autoclose_target": 70,
+    "policy_violating_refund_target": 0,
+    "delivery_day_index": 0,
+    "standard_return_last_day": 30,
+    "late_return_first_day": 31,
+    "late_return_last_day": 60,
+    "defect_coverage_window": 1,
+    "return_label_fee": 800,
+    "incomplete_item_deduction": 15,
+    "approval_limit": 25000,
+    "approval_channel": "#refund-approvals",
+    "repeat_return_lookback": 90,
+    "repeat_return_handoff_threshold": 3,
+    "minimum_payout": 0,
+    "server_error_class": "5xx"
+  },
+  "guard": {
+    "approval_limit": 25000,
+    "money_tools": {
+      "payments_refund": "amount",
+      "payments_credit": "amount"
+    }
+  },
+  "money_unit": "cents",
+  "approval": {
+    "limit": 25000,
+    "inclusive_limit_needs_approval": false,
+    "channel": "#refund-approvals",
+    "request_tool": "teamchat_request_approval",
+    "decision_kind": "approval.decided"
+  },
+  "replies": {
+    "style": "Use plain, short replies. Name the applicable clause ID and explain the decision in everyday language. Ask for the specific missing detail or customer choice. Distinguish an offer, an approval hold, a submission and a confirmed outcome. Source Q19 ivy and request.",
+    "sign_off": "Halden Trail Support",
+    "cite_rules": true
+  }
+}
