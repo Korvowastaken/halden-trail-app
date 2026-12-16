@@ -16,8 +16,8 @@ const SCHEMA = {
     remedy: { type: 'string', enum: ['refund', 'credit', 'exchange', 'replacement', 'none'], description: 'the remedy the customer EXPLICITLY asks for; none if not stated' },
     exchange_sku: { type: 'string' },
     missing_parts: { type: 'boolean', description: 'item returned without parts it was sold with' },
-    item_sent_back: { type: 'string', enum: ['sent', 'not_sent', 'unknown'], description: "'not_sent' if the customer says they have not yet posted the item, still have it, have not started the return, or will post it later; otherwise 'sent' if they say it is on its way/returned, else 'unknown'" },
-    hypothetical: { type: 'boolean', description: "true if the customer only ASKS whether they could get a refund/credit if they returned the item (a what-if question), the item is still with them and no return has been started or sent; false if they are asking us to process a return now or say it is already sent" },
+    item_sent_back: { type: 'string', enum: ['sent', 'not_sent', 'unknown'], description: "'not_sent' if the customer still has the item, has not posted it or started a return yet, will post it later, or only asks what would happen IF they returned it; 'sent' only if they say it is already on its way/returned/handed to the carrier; else 'unknown'" },
+    asks_conditionally: { type: 'boolean', description: 'the customer asks whether a refund/return would be possible (a question or hypothetical), not that a return is already under way' },
     returned_part: { type: 'string', description: 'if only one part of a kit/bundle is being returned, its name or SKU; else empty' },
     whole_kit: { type: 'boolean', description: 'the customer returns the whole kit/bundle' },
     offer_response: { type: 'string', enum: ['accepts_replacement', 'declines_replacement', 'none'], description: 'only if the customer is answering an offer of a same-item replacement' },
@@ -356,13 +356,6 @@ async function processTicket(ctx, ticketId, hintOrder) {
   const ruleIds = ['R6', cl, 'R5', ...(gift ? ['R8'] : []), ...(missing ? ['R7'] : []), ...(a.kit ? ['R12'] : []), 'R14', 'R13', 'R18'];
   const partKey = a.part ? `:${a.part}` : '';
 
-  // R1/R13: a what-if question while the item is still with the customer: explain conditionally, no payout, no label
-  if (rd.hypothetical === true && !offer && mode !== 'exchange') {
-    const what = mode === 'credit' ? 'store credit' : 'refund';
-    await say(ctx, t, 'conditional', ruleIds, `Based on the order, if you return the item unused and in its original condition, you would qualify for a ${what} of about ${ctx.money.fmt(pl.net)}${pl.fee ? ` (item value less the ${ctx.money.fmt(pl.fee)} return label fee)` : ''}${mode === 'refund' ? ' to your original payment method' : ''}. This is not a payout yet: nothing is issued until the item has been sent back. Tell us when you want to start the return and we will go on from there.`, 'waiting_on_customer');
-    return { status: 'handled', summary: `${ruleIds.join(', ')}: conditional ${what} eligibility explained; item still with customer, no payout.` };
-  }
-
   // R10/R15: approval for the largest applicable amount, before anything else moves
   let approvalId;
   const top = Math.max(pl.gross, pl.after, pl.net);
@@ -391,7 +384,7 @@ async function processTicket(ctx, ticketId, hintOrder) {
   }
 
   // R13: only an explicit "not sent yet" holds the payout; a free label goes out and the ticket waits
-  if (rd.item_sent_back === 'not_sent') {
+  if (rd.item_sent_back === 'not_sent' || (rd.asks_conditionally && rd.item_sent_back !== 'sent')) {
     await ctx.effect('payments_label', { ...base, free: true }, { key: `label:${orderId}:${lineId}` });
     const amt = mode === 'exchange' ? '' : ` Once it is on its way, we will ${mode === 'credit' ? 'issue store credit' : 'refund'} ${ctx.money.fmt(pl.net)}${pl.fee ? ` (item value less the ${ctx.money.fmt(pl.fee)} return label fee)` : ''}.`;
     await say(ctx, t, 'label', ruleIds, `We've created a return label for you.${amt} Please tell us when you've sent it back.`, 'waiting_on_customer');
