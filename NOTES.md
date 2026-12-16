@@ -1,10 +1,11 @@
-# Round 13 notes (mold v5, halden-order-1)
-- Wrong-item/unused returns were stuck asking the customer: fillGaps now reads everyday wording (never worn, tags on, still boxed, in its bag) and "ordered X but got Y" / "instead of" as wrong_item when ctx.read is unsure.
-- In-window return with no remedy named now gets the R1 default refund (credit only for gift recipients); no remedy question.
-- Dropped the "label only, wait until sent back" branch: label (free) and payout happen in the same run; only a clearly hypothetical question ("if I return...") is held.
-- Merchant-error refunds add the verified SHIP line as its own refund call; approval compares item net + shipping against 25000 (strictly above).
-- Approval subject is now the ticket id (matches the decision payload); store credit goes to the ticket's customer.
-- ticket read uses ctx.call with up to helpdesk_attempt_limit tries (no time in any key); on exhaustion: note + with_person.
-- Tests: tests/wrongitem.test.mjs added; two old tests updated (hypothetical wording, 503 handoff).
-- Open: shipping refund with credit/exchange remedy or in multi-line returns is still handed off.
-- Open: approval compares total payout (item + shipping); confirm. No 90/91-day history boundary tests; refund.settled only acknowledged.
+# Round 14 notes (mold v5, halden-order-1)
+- Orders shaped `{order:{...}, lines:[...]}` lost their lines (asked "which item" wrongly): orderOf now merges wrapped/bare and id-keyed lines.
+- Defects: "don't want another one / don't send another pouch" counts as declining the replacement, so the R3 refund goes ahead; ordinary-use failures are clear defects.
+- Gift recipient (ticket customer != buyer, gift flag): store credit offered citing R8; no label, no payout, waiting_on_customer, note says amount unestablished.
+- Free label is always created for a return (not skipped when the customer says it is already sent); same key on redelivery.
+- Kit: parts the customer says they keep ("keeping the daypack") are ignored when finding the returned part.
+- helpdesk_get_ticket read now goes through ctx.effect with attempts = helpdesk_attempt_limit (kit retries counted); exhausted => note + with_person, no reply.
+- Replies always cite R18; ask-for-fact replies cite R16 (was R15); late-remedy ask also cites R11; payouts cite R17.
+- Tests: tests/round14.test.mjs; two old tests updated for R16.
+- Open: gift credit amount is never established automatically (needs staff); shipping refund with credit/exchange or multi-line still handed off.
+- Open: approval compares total payout (item + shipping); refund.settled only acknowledged.

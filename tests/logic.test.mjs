@@ -102,7 +102,7 @@ test('defect: replacement offered first, redelivery reuses offer, no replacement
 test('late-return decline records policy version note', async () => {
   const w = mkWorld({ paid: 12000, list_price: 12000, remaining: 12000 }, { delivered_on: '2026-09-01' });
   await runR(w, { condition: 'unused' }, [T2]);
-  assert.ok(w.effects.some(e => e.tool === 'helpdesk_note' && /R15/.test(e.args.text) && /v1/.test(e.args.text)));
+  assert.ok(w.effects.some(e => e.tool === 'helpdesk_note' && /R16/.test(e.args.text) && /v1/.test(e.args.text)));
   assert.ok(w.effects.some(e => e.tool === 'helpdesk_set_status' && e.args.status === 'solved'));
 });
 
@@ -116,7 +116,7 @@ test('hypothetical question, item still with customer: conditional answer, no pa
   const { outputs } = await runApp({ policy, logic, world: w, reader: q, deliveries: [{ ...t, virtual_now: '2026-12-01T12:00:00Z' }] });
   assert.ok(!w.effects.some(e => e.tool === 'payments_refund' || e.tool === 'payments_label'));
   const reply = w.effects.find(e => e.tool === 'helpdesk_reply');
-  assert.match(reply.args.text, /R1/); assert.match(reply.args.text, /R15/);
+  assert.match(reply.args.text, /R1/); assert.match(reply.args.text, /R16/);
   assert.equal(w.effects.find(e => e.tool === 'helpdesk_set_status').args.status, 'waiting_on_customer');
   assert.equal(outputs[0].status, 'handled');
 });
