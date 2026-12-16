@@ -100,6 +100,13 @@ function fillGaps(r, text) {
       else if (/\brefund\b/.test(x) && !/credit|exchange/.test(x)) out.remedy = 'refund';
     }
   }
+  const failed = /\b(split|broke|broken|defect\w*|faulty|stopped working|came apart|tore|ripped|failed|malfunction\w*|fell apart|cracked)\b/.test(x);
+  const normalUse = /\b(normal(ly)?|regular|ordinary|proper(ly)?|as intended|setting it up)\b/.test(x) || /didn'?t (snag|damage|drop)|did not (snag|damage|drop)/.test(x);
+  const abuse = /\b(i dropped|i damaged|ran over|my dog|misuse|i cut)\b/.test(x);
+  if (failed && !abuse && (out.reason === 'defect' || normalUse) && out.reason !== 'wrong_item') {
+    out.reason = 'defect';
+    if (normalUse) out.defect_clear = true;
+  }
   if (!out.item_sent_back || out.item_sent_back === 'unknown') {
     if (/\b(already|have)\b[^.]*\b(shipped|posted|sent|mailed|returned)\b/.test(x) || /delivered to your warehouse/.test(x)) out.item_sent_back = 'sent';
   }
