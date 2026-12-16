@@ -140,3 +140,15 @@ test('late credit bonus after label fee, rounded down; counts toward approval', 
   const { outputs } = await runApp({ policy, logic, world: w, reader: rd, deliveries: [t] });
   assert.equal(outputs[0].status, 'deferred');
 });
+
+test('reader returns nothing: text cues still lead to approval above limit', async () => {
+  const w = fakeWorld({
+    helpdesk_get_ticket: () => ({ ticket_id: 'T1', ticket: { customer: 'c1' }, text: 'Order O-1: the tent is unused and in original condition. I already shipped it back. Please refund my card.', merged_into: null }),
+    helpdesk_customer_returns: () => ({ count: 0, returns: [] }),
+    payments_get_order: () => mk(15001),
+  });
+  const { outputs } = await runApp({ policy, logic, world: w, reader: async () => null, deliveries: [t, { ...t, request_id: 'x' }] });
+  assert.equal(outputs[0].status, 'deferred');
+  assert.equal(w.effects.filter(e => e.tool === 'teamchat_request_approval').length, 1);
+  assert.ok(!w.effects.some(e => e.tool === 'payments_refund'));
+});
