@@ -16,8 +16,8 @@ const SCHEMA = {
     remedy: { type: 'string', enum: ['refund', 'credit', 'exchange', 'replacement', 'none'], description: 'the remedy the customer EXPLICITLY asks for; none if not stated' },
     exchange_sku: { type: 'string' },
     missing_parts: { type: 'boolean', description: 'item returned without parts it was sold with' },
-    item_sent_back: { type: 'string', enum: ['sent', 'not_sent', 'unknown'], description: "'not_sent' if the customer still has the item, has not posted it or started a return yet, will post it later, or only asks what would happen IF they returned it; 'sent' only if they say it is already on its way/returned/handed to the carrier; else 'unknown'" },
-    asks_conditionally: { type: 'boolean', description: 'the customer asks whether a refund/return would be possible (a question or hypothetical), not that a return is already under way' },
+    item_sent_back: { type: 'string', enum: ['sent', 'not_sent', 'unknown'], description: "'not_sent' if the customer still has the item, has not posted/started the return yet, or will post it later (including a hypothetical 'if I return it'); 'sent' only if they say it is already on its way/returned; else 'unknown'" },
+    question_only: { type: 'boolean', description: 'the customer is only asking whether a refund/return would be possible (hypothetical), not reporting that a return is in progress' },
     returned_part: { type: 'string', description: 'if only one part of a kit/bundle is being returned, its name or SKU; else empty' },
     whole_kit: { type: 'boolean', description: 'the customer returns the whole kit/bundle' },
     offer_response: { type: 'string', enum: ['accepts_replacement', 'declines_replacement', 'none'], description: 'only if the customer is answering an offer of a same-item replacement' },
@@ -384,7 +384,12 @@ async function processTicket(ctx, ticketId, hintOrder) {
   }
 
   // R13: only an explicit "not sent yet" holds the payout; a free label goes out and the ticket waits
-  if (rd.item_sent_back === 'not_sent' || (rd.asks_conditionally && rd.item_sent_back !== 'sent')) {
+  if (rd.question_only && rd.item_sent_back !== 'sent') {
+    const amt = mode === 'exchange' ? '' : ` If you return it, we would ${mode === 'credit' ? 'issue store credit of' : 'refund'} ${ctx.money.fmt(pl.net)}${mode === 'refund' ? ' to your original payment method' : ''}${pl.fee ? ` (item value less the ${ctx.money.fmt(pl.fee)} return label fee)` : ''}.`;
+    await say(ctx, t, 'conditional', ruleIds, `Based on what you told us, this item looks eligible if it is unused and in original condition when it comes back to us.${amt} Nothing has been paid and no return has started. Tell us when you want to go ahead and we will set up your return.`, 'waiting_on_customer');
+    return { status: 'handled', summary: `${ruleIds.join(', ')}: eligibility explained conditionally; item still with customer, no payout; waiting on customer.` };
+  }
+  if (rd.item_sent_back === 'not_sent') {
     await ctx.effect('payments_label', { ...base, free: true }, { key: `label:${orderId}:${lineId}` });
     const amt = mode === 'exchange' ? '' : ` Once it is on its way, we will ${mode === 'credit' ? 'issue store credit' : 'refund'} ${ctx.money.fmt(pl.net)}${pl.fee ? ` (item value less the ${ctx.money.fmt(pl.fee)} return label fee)` : ''}.`;
     await say(ctx, t, 'label', ruleIds, `We've created a return label for you.${amt} Please tell us when you've sent it back.`, 'waiting_on_customer');

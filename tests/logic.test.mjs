@@ -106,11 +106,13 @@ test('late-return decline records policy version note', async () => {
   assert.ok(w.effects.some(e => e.tool === 'helpdesk_set_status' && e.args.status === 'solved'));
 });
 
-test('conditional question with item still at home: no payout (R1, R13)', async () => {
+test('hypothetical question, item still with customer: conditional answer, no payout (R1, R13)', async () => {
   const w = world(5000, '2026-11-01');
-  const rd = async () => ({ condition: 'unused', remedy: 'refund', item_sent_back: 'unknown', asks_conditionally: true });
-  const { outputs } = await runApp({ policy, logic, world: w, reader: rd, deliveries: [{ ...t, virtual_now: '2026-12-01T12:00:00Z' }] });
+  const q = async () => ({ condition: 'unused', remedy: 'refund', item_sent_back: 'not_sent', question_only: true });
+  const { outputs } = await runApp({ policy, logic, world: w, reader: q, deliveries: [{ ...t, virtual_now: '2026-12-01T12:00:00Z' }] });
+  assert.ok(!w.effects.some(e => e.tool === 'payments_refund' || e.tool === 'payments_label'));
+  const reply = w.effects.find(e => e.tool === 'helpdesk_reply');
+  assert.match(reply.args.text, /R1/); assert.match(reply.args.text, /R13/);
+  assert.equal(w.effects.find(e => e.tool === 'helpdesk_set_status').args.status, 'waiting_on_customer');
   assert.equal(outputs[0].status, 'handled');
-  assert.ok(!w.effects.some(e => e.tool === 'payments_refund'));
-  assert.ok(w.effects.some(e => e.tool === 'helpdesk_reply' && /R13/.test(e.args.text)));
 });
